@@ -1,8 +1,8 @@
 // Isolated browser regression: every API and external request is intercepted.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {chromium}=require('C:/Users/Evelin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require('playwright');
 (async()=>{
- const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+ const browser=await chromium.launch({headless:true,channel:'chrome'});
  const root=path.resolve('dist');
  const headers=['Mail','Nombre del comercio','Cust_id comercio','Aceptación','Encuesta valida','Blindaje','LatLog'];
  const portfolio=[headers,['a@example.com','Pendiente','1','No','','','-27.36, -55.89'],['b@example.com','Aceptado','2','Si','Si','','']];
@@ -17,8 +17,8 @@ const {chromium}=require('C:/Users/Evelin/.cache/codex-runtimes/codex-primary-ru
   if(u.pathname==='/api/sheets'){
    if(req.method()==='GET')return json({configured:true,authenticated,privateStateEnabled:true});
    if(b.operation==='snapshot')return json({portfolio,stock:[],links:[]});
-   if(b.path?.startsWith('?'))return json({properties:{title:'Fixture'},sheets:[{properties:{sheetId:192864634,title:'Base Consultor App',gridProperties:{rowCount:100,columnCount:80}}},{properties:{sheetId:500157585,title:'Points_ConsultoresApp'}},{properties:{sheetId:1266882678,title:'Links_ConsultoresApp'}}]});
-   return json({valueRanges:[{valueRange:{values:b.body?.dataFilters?.[0]?.gridRange.sheetId===192864634?portfolio:[]}}]});
+   if(b.path?.startsWith('?'))return json({spreadsheetId:'fixture_spreadsheet',properties:{title:'Fixture'},sheets:[{properties:{sheetId:101,title:'Base Consultor App',gridProperties:{rowCount:100,columnCount:80}}},{properties:{sheetId:102,title:'Points_ConsultoresApp'}},{properties:{sheetId:103,title:'Links_ConsultoresApp'}}]});
+   return json({valueRanges:[{valueRange:{values:b.body?.dataFilters?.[0]?.gridRange.sheetId===101?portfolio:[]}}]});
   }
   if(u.pathname==='/api/state'){
    if(b?.operation==='visitVisualization')return json({revision:0,settings:{mode:'default',dateColumn:'',months:3}});
@@ -56,6 +56,10 @@ const {chromium}=require('C:/Users/Evelin/.cache/codex-runtimes/codex-primary-ru
   await page.waitForFunction(()=>document.querySelector('[data-daily-form] [name=time]')?.disabled);assert.equal(settings.time,'20:30');
   await page.locator('[data-email-confirm]').click();await page.locator('dialog[open] [name=code]').fill('123456');await page.locator('dialog[open] form button').click();
   await page.waitForFunction(()=>!document.querySelector('dialog[open]'));assert.ok(calls.some(c=>c.operation==='verifyEmail'));
+  await page.locator('.notification-details summary').click();await page.locator('[data-notify=preview]').click();await page.getByText('Resumen de prueba',{exact:true}).waitFor();await page.evaluate(()=>document.querySelector('dialog[open]').close());
+  await page.locator('[data-notify=sendTest]').click();
+  await page.getByText('Correo de prueba enviado.').waitFor();
+  assert.ok(calls.some(c=>c.operation==='sendTest'&&c.requestId));
   assert.ok(!calls.some(c=>c.operation==='review'));
   await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   authenticated=false;await page.goto('https://fixture.test/?pantalla=sellers&cartera=sin-aceptacion');await page.getByRole('button',{name:'Ingresar con Google'}).waitFor();

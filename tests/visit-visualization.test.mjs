@@ -1,3 +1,4 @@
+import {fixtureEnv,fixtureCookie,sheetFixture} from './installation-fixtures.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -38,10 +39,10 @@ class MemoryStore{
  async update(owner,change){const {state}=await this.read(owner),result=change(state);this.states.set(owner,state);return result;}
  async call(...args){this.calls.push(args);throw Error('No debe modificar el registro compartido');}
 }
-const envFor=owner=>({APP_ORIGIN:'https://fixture.test',GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test',AUTH_ALLOWED_EMAILS:owner});
+const envFor=owner=>({...fixtureEnv,APP_ORIGIN:'https://fixture.test',GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test',AUTH_ALLOWED_EMAILS:owner});
 function setup(store=new MemoryStore(),owner='one@example.test'){
- let googleReads=0;const env=envFor(owner),handler=createStateHandler({env,store,google:async()=>{googleReads++;return {valueRanges:[{valueRange:{values:[headers,...values]}}]};}});
- const call=async(body,origin=env.APP_ORIGIN)=>{const response={setHeader(){},status(n){this.code=n;return this;},json(value){this.value=value;return this;}};await handler({method:'POST',headers:{origin},body:{operation:'visitVisualization',...body}},response);return response;};
+ let googleReads=0;const env=envFor(owner),handler=createStateHandler({env,store,google:async(_c,path)=>{if(path.startsWith('?fields='))return sheetFixture;googleReads++;return {valueRanges:[{valueRange:{values:[headers,...values]}}]};}});
+ const call=async(body,origin=env.APP_ORIGIN)=>{const response={setHeader(){},status(n){this.code=n;return this;},json(value){this.value=value;return this;}};await handler({method:'POST',headers:{cookie:fixtureCookie(env),origin},body:{operation:'visitVisualization',...body}},response);return response;};
  return {store,call,get googleReads(){return googleReads;}};
 }
 test('Persistencia aislada por cuenta, CAS y conservación de horarios y datos compartidos',async()=>{

@@ -1,7 +1,8 @@
 // Anonymous, read-only deployment check. Prints no merchant records or secrets.
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-const origin=process.argv[2]||'https://consultor-app.vercel.app';
+const origin=process.argv[2];
+if(!origin)throw Error('Indicá el origen de la instalación a comprobar.');
 const read=async path=>{const r=await fetch(new URL(path,origin),{signal:AbortSignal.timeout(20000)});return {status:r.status,text:await r.text()};};
 const status=await read('/api/sheets'),data=JSON.parse(status.text);
 assert.equal(status.status,200);assert.equal(data.configured,true);assert.equal(data.authenticated,false);

@@ -19,7 +19,7 @@ const tempRoot=path.resolve(os.tmpdir()),temp=fs.mkdtempSync(path.join(tempRoot,
 try{
  fs.mkdirSync(path.join(temp,'dist'));
  const source=fs.readFileSync(path.join(dist,'customization.js'),'utf8');
- const broken=source.replace(/const mapTilerKey='[^']*';/,'');
+ const broken=source.replace(/const mapTilerKey=[^;]*;/,'');
  if(source===broken)throw Error('No se encontró la configuración del mapa que debe cubrir la prueba.');
  fs.writeFileSync(path.join(temp,'dist','customization.js'),broken);
  const result=spawnSync(process.execPath,[path.join(root,'tests','map-viewport.test.cjs')],{cwd:temp,encoding:'utf8'});

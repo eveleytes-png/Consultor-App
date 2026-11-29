@@ -1,5 +1,5 @@
 // Visual regression with isolated fixtures. No merchant records or production writes.
-const {chromium}=require('C:/Users/Evelin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require('playwright');
 const fs=require('fs'),http=require('http'),path=require('path'),assert=require('node:assert/strict');
 (async()=>{
  const root=path.resolve('dist');

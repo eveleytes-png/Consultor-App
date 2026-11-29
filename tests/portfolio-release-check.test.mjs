@@ -1,3 +1,4 @@
+import {fixtureEnv,fixtureFile} from './installation-fixtures.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -30,7 +31,7 @@ function setup(){
   }
  };
  const google=async(_,path,body)=>{
-  if(path.startsWith('?fields'))return {sheets:[tab(activeId,'Base Consultor App'),tab(7,'Base importada'),...(archive?[archive]:[])].map(properties=>({properties}))};
+  if(path.startsWith('?fields'))return {spreadsheetId:fixtureFile,sheets:[tab(activeId,'Base Consultor App'),tab(7,'Base importada'),...(archive?[archive]:[])].map(properties=>({properties}))};
   if(path.startsWith('?ranges=')){
    const scope=decodeURIComponent(path),archived=scope.includes('ComerciosEliminados'),source=scope.includes('Base importada');
    const title=archived?'ComerciosEliminados':source?'Base importada':'Base Consultor App';
@@ -72,7 +73,7 @@ function setup(){
   if(mode==='release')lockOwner=null;
   return true;
  };
- const env={PORTFOLIO_WRITES_ENABLED:'true'};
+ const env={...fixtureEnv,PORTFOLIO_WRITES_ENABLED:'true'};
  const service=new NotificationService({env,google,store,portfolioLock:lock});
  return {service,state,writes,snapshots,archiveRows,setImported:rows=>{imported=[headers,...rows];},setRawImport:rows=>{imported=rows;},setActive:rows=>{active=[headers,...rows];},setCell:(row,col,value)=>{active[row][col]=value;},loseResponse:()=>{loseResponse=true;},rejectWrite:()=>{rejectWrite=true;},editAfterGrid:edit=>{afterGrid=edit;}};
 }

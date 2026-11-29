@@ -1,6 +1,13 @@
 -- Apply in coordination with the new worker. This migration does not write Google Sheets.
 -- The existing NOTIFICATION_WORKER_URL and NOTIFICATION_WORKER_AUTH Vault values are reused.
 begin;
+create extension if not exists pg_cron with schema pg_catalog;
+create extension if not exists pg_net with schema extensions;
+
+revoke execute on function public.consultor_acquire_sheet_lock(uuid),public.consultor_mark_sheet_write(uuid),public.consultor_release_sheet_lock(uuid)
+ from public,anon,authenticated;
+grant execute on function public.consultor_acquire_sheet_lock(uuid),public.consultor_mark_sheet_write(uuid),public.consultor_release_sheet_lock(uuid)
+ to service_role;
 
 create table if not exists public.consultor_portfolio_snapshots (
  owner text not null,

@@ -1,3 +1,4 @@
+import {fixtureEnv,fixtureCookie} from './installation-fixtures.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {validateUserProfile} from '../lib/profile-settings.mjs';
@@ -20,10 +21,10 @@ assert.equal(profileDraft({},['Cust_id comercio'],[{sourceValues:['seller-id']}]
 assert.equal(profileDraft({},['Cust_id_consultor'],[{sourceValues:['one']},{sourceValues:['two']}]).custId,'');
 assert.equal(profileDraft({custId:'saved'},[],[]).custId,'saved');
 assert.equal(avatarMarkup({avatar:'https://example.test'} ,'EL'),'EL');assert(avatarMarkup({avatar:png},'EL').includes('<img'));
-const env={APP_ORIGIN:'https://consultor-app.vercel.app',GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test',AUTH_ALLOWED_EMAILS:'owner@example.test'};
+const env={...fixtureEnv,APP_ORIGIN:'https://fixture.test',GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test',AUTH_ALLOWED_EMAILS:'owner@example.test'};
 let row={revision:3,sellers:[{id:'seller'}],data:{activities:[{id:'keep'}],links:[],actions:[],assignments:[],equipment:[],settings:{profile:{name:'Old',custom:'keep'},card:{title:'c18',additionalColumns:['c2']}}}},patches=0;
 const handler=createStateHandler({env,store:{call:async(path,options)=>{if(options?.method==='PATCH'){patches++;row={...row,...JSON.parse(options.body)};}return [structuredClone(row)];}}});
-async function save(change,revision=row.revision){const response={setHeader(){},status(n){this.code=n;return this;},json(value){this.value=value;}};await handler({method:'POST',headers:{origin:env.APP_ORIGIN},body:{path:'rpc/consultor_update_details',method:'POST',data:{expected_revision:revision,change:{kind:'userProfile',...change}}}},response);return response;}
+async function save(change,revision=row.revision){const response={setHeader(){},status(n){this.code=n;return this;},json(value){this.value=value;}};await handler({method:'POST',headers:{cookie:fixtureCookie(env),origin:env.APP_ORIGIN},body:{path:'rpc/consultor_update_details',method:'POST',data:{expected_revision:revision,change:{kind:'userProfile',...change}}}},response);return response;}
 assert.equal((await save({...profile,avatar:png})).code,200);
 assert.equal(row.data.settings.profile.name,'Ana Pérez');assert.equal(row.data.settings.profile.custom,'keep');assert.equal(row.data.settings.profile.avatar,png);
 assert.equal(row.data.settings.card.title,'c18');assert.equal(row.data.activities[0].id,'keep');assert.equal(row.sellers[0].id,'seller');

@@ -1,4 +1,5 @@
 dist/
 node_modules/
 .env*
+!.env.example
 tests/notifications-profile-390.png

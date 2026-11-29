@@ -1,3 +1,4 @@
+import {fixtureEnv,sheetFixture,fixtureFile,fixtureCookie} from './installation-fixtures.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {NotificationService} from '../lib/notification-service.mjs';
@@ -11,7 +12,7 @@ class MemoryStore{
  async saveSnapshots(){}
 }
 const version='a'.repeat(32); const owner='owner@example.com';
-const env={CONSULTOR_REQUIRE_LOGIN:"true",AUTH_ALLOWED_EMAILS:'owner@example.com',AUTH_SECRET:'a'.repeat(32),APP_ORIGIN:'https://example.com',TELEGRAM_BOT_USERNAME:'test_bot',TELEGRAM_WEBHOOK_SECRET:'secret',NOTIFICATION_CRON_SECRET:'cron-secret'};
+const env={...fixtureEnv,CONSULTOR_REQUIRE_LOGIN:"true",AUTH_ALLOWED_EMAILS:'owner@example.com',AUTH_SECRET:'a'.repeat(32),APP_ORIGIN:'https://example.com',TELEGRAM_BOT_USERNAME:'test_bot',TELEGRAM_WEBHOOK_SECRET:'secret',NOTIFICATION_CRON_SECRET:'cron-secret'};
 function setup(){
  const store=new MemoryStore(),sent=[];
  const providers={emailConfigured:true,telegramConfigured:true,configureTelegramWebhook:async()=>true,email:async(...a)=>{sent.push(['email',...a]);return 'email-id';},telegram:async(...a)=>{sent.push(['telegram',...a]);return 'telegram-id';}};
@@ -26,7 +27,7 @@ function setup(){
   if(path.startsWith('?fields='))lookupCount++;
   assert.equal(mode,'read');
   assert.ok(!path.includes('batchUpdate'));
-  if(path.startsWith('?'))return {sheets:[{properties:{sheetId:192864634,title:'Base Consultor App'}},{properties:{sheetId:7,title:'Base importada'}}]};
+  if(path.startsWith('?'))return {spreadsheetId:fixtureFile,sheets:[{properties:{sheetId:101,title:'Base Consultor App'}},{properties:{sheetId:7,title:'Base importada'}}]};
   return {valueRanges:body.dataFilters.map(({gridRange})=>({dataFilters:[{gridRange}],valueRange:{values:structuredClone(gridRange.sheetId===7?imported:rows)}}))};
  }});
  return {service,store,sent,providers,comparisons:()=>lookupCount,setClock:value=>{instant=new Date(value);},setRows:r=>{rows=r;},setImported:r=>{imported=r;}};
@@ -132,7 +133,7 @@ test('Solo email: bloquea trabajos Telegram antiguos y respeta switch y destino 
  const status=await x.service.status('owner@example.com');assert.equal(status.telegramConfigured,false);assert.equal(status.telegramLinked,false);
  const off=setup();off.store.state.enabled=false;await off.service.run(version);assert.equal(off.sent.length,0);
  const pending=setup();pending.store.state.emailVerified=false;await pending.service.run(version);assert.equal(pending.sent.length,0);
- const handler=createNotificationHandler({env:{...env,CONSULTOR_REQUIRE_LOGIN:'false',GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test'},service:x.service});for(const operation of ['telegramLink','confirmTelegram']){let code;await handler({method:'POST',headers:{origin:'https://example.com'},body:{operation}}, {setHeader(){},status(n){code=n;return this;},json(){}});assert.equal(code,410);}
+ const handler=createNotificationHandler({env:{...env,CONSULTOR_REQUIRE_LOGIN:'false',GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test'},service:x.service});for(const operation of ['telegramLink','confirmTelegram']){let code;await handler({method:'POST',headers:{origin:'https://example.com',cookie:fixtureCookie(env)},body:{operation}}, {setHeader(){},status(n){code=n;return this;},json(){}});assert.equal(code,410);}
 });
 
 test('HTML y texto congelados juntos: un único envío y el mismo contenido tras reintento',async()=>{

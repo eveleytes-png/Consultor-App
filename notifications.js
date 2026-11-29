@@ -14,6 +14,15 @@
   if(operation)showOpNotice('Comparando Base importada con Base Consultor App.');
   reviewRequest=call(operation).then(state=>{
    if(!reviewRoute())return;
+   const linkedVersion=new URL(location.href).searchParams.get('vinculacion');
+   if(!operation&&(state.bindingVersion||linkedVersion)&&state.bindingVersion!==linkedVersion){
+    showOpNotice('Este enlace corresponde a una planilla anterior. Abrí Mi cartera para conciliar la planilla vigente.',{error:true});
+    return;
+   }
+   if(operation&&state.bindingVersion){
+    const url=new URL(location.href);url.searchParams.set('vinculacion',state.bindingVersion);
+    history.replaceState(history.state,'',url);
+   }
    updateGlobal(state);
    if(operation)document.querySelector('[data-operation-notice]')?.remove();
   }).catch(error=>{
@@ -29,7 +38,7 @@
  document.addEventListener('consultor-session-ready',()=>{if(workflowOpened&&reviewRoute()&&renderReview){call().then(updateGlobal).catch(()=>{});}else openLinkedReview();});
  document.addEventListener('click',event=>{
   if(page!=='sellers'||!event.target.closest('[data-reconcile-sellers]')||reviewRequest)return;
-  const url=new URL(location.href);url.searchParams.set('notificaciones','cambios');
+  const url=new URL(location.href);url.searchParams.delete('vinculacion');url.searchParams.set('notificaciones','cambios');
   history.replaceState(history.state,'',url);
   openReview('review');
  });
@@ -119,7 +128,10 @@
    syncSelection();
   }
   function paint(next){
-   const fingerprint=JSON.stringify([next.canReview,next.writesEnabled,next.reviewReady,next.reviewError,next.automaticStatus,next.changes]);
+   if(state.bindingVersion!==next.bindingVersion){
+    selected.add.clear();selected.remove.clear();stage='intro';
+   }
+   const fingerprint=JSON.stringify([next.bindingVersion,next.canReview,next.writesEnabled,next.reviewReady,next.reviewError,next.automaticStatus,next.changes]);
    state=next;
    if(fingerprint===lastFingerprint)return;
    lastFingerprint=fingerprint;
@@ -129,7 +141,7 @@
    }
    render();
   }
-  async function apply(approved,confirmedAt){
+  async function apply(approved,confirmedAt,bindingVersion){
    reviewBusy=true;body.inert=true;
    body.innerHTML='<section class="planilla-content portfolio-reconciliation-empty" role="status"><h3>Registrando cambios…</h3></section>';
    let next=state;
@@ -138,7 +150,7 @@
    try{
     for(const kind of order){
      for(const change of approved[kind]){
-      next=await call('applyPortfolioChanges',{kind,ids:[change.id],...(kind==='remove'?{confirmedAt}:{})});
+      next=await call('applyPortfolioChanges',{kind,ids:[change.id],bindingVersion,...(kind==='remove'?{confirmedAt}:{})});
       if(next.reviewError){errors.push(next.reviewError);return;}
       const outcome=next.results?.find(item=>item.id===change.id);
       if(outcome?.applied){counts[kind]++;selected[kind].delete(change.id);}
@@ -183,7 +195,8 @@
     const confirm=opDialog('Confirmar registro',
      '<p>¿Querés registrar '+(count===1?'el cambio seleccionado':'los '+count+' cambios seleccionados')+'?</p>'+
      '<div class="form-footer"><button type="button" class="secondary" data-modal-close>Cancelar</button><button type="button" class="primary" data-confirm>Confirmar</button></div>');
-    confirm.querySelector('[data-confirm]').onclick=()=>{const confirmedAt=new Date().toISOString();confirm.close();apply(approved,confirmedAt);};
+    const approvedVersion=state.bindingVersion;
+    confirm.querySelector('[data-confirm]').onclick=()=>{const confirmedAt=new Date().toISOString();confirm.close();apply(approved,confirmedAt,approvedVersion);};
     return;
    }
    render();
@@ -198,13 +211,19 @@
   dialog.addEventListener('close',()=>{
    renderReview=null;workflowOpened=false;
    if(authenticating||!reviewRoute())return;
-   const url=new URL(location.href);url.searchParams.delete('notificaciones');url.searchParams.set('pantalla','sellers');
+   const url=new URL(location.href);url.searchParams.delete('notificaciones');url.searchParams.delete('vinculacion');url.searchParams.set('pantalla','sellers');
    history.replaceState(history.state,'',url);
    window.SheetsApp?.refreshRemote();
   });
  }
  async function call(operation,data={}){
-  const r=await fetch('/api/notifications',{method:operation?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:operation?JSON.stringify({operation,...data}):undefined,signal:AbortSignal.timeout(30000)});
+  const params=new URLSearchParams();
+  if(!operation&&reviewRoute()){
+   params.set('reviewLink','true');
+   const version=new URL(location.href).searchParams.get('vinculacion');
+   if(version)params.set('bindingVersion',version);
+  }
+  const r=await fetch('/api/notifications'+(params.size?'?'+params:''),{method:operation?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:operation?JSON.stringify({operation,...data}):undefined,signal:AbortSignal.timeout(30000)});
   const value=await r.json();if(!r.ok)throw Object.assign(Error(value.error||'No se pudieron consultar las notificaciones.'),{status:r.status,importValidation:value.importValidation});return value;
  }
  function mount(){
@@ -214,11 +233,11 @@
   const message=section.querySelector('[data-notification-message]'),body=section.querySelector('[data-notification-body]');
   let working=false,editing=false;
   function paint(s){
-   document.dispatchEvent(new CustomEvent('consultor-notifications-state',{detail:s}));
    if(!section.isConnected||epoch!==generation)return;
-   message.textContent=s.lastError||'';
+   message.textContent=s.lastError||(s.automaticReason==='sheet_not_linked'&&!s.sheetLinked?'La conciliación programada se omitió porque todavía no vinculaste una planilla.':'');
    const active=s.enabled&&s.emailVerified&&s.emailConfigured;
    body.innerHTML=`<article class="settings-panel notification-settings"><form data-daily-form><div class="notification-settings-top"><div><h3>Resumen diario de cartera</h3><p>Te avisamos si se agregaron o eliminaron comercios y cómo está evolucionando tu cartera.</p></div><label class="notification-switch"><input type="checkbox" role="switch" name="enabled" aria-label="Activar notificaciones diarias por email" ${s.enabled?'checked':''}><span aria-hidden="true"></span></label></div><div class="notification-fields"><label class="settings-label">Horario de envío<input class="input" name="time" type="time" required disabled value="${escapeHtml(s.time||'09:00')}"></label><label class="settings-label">Email de destino<input class="input" name="email" type="email" disabled autocomplete="email" required maxlength="254" value="${escapeHtml(s.email||'')}"></label><div class="connection-actions"><button class="secondary" type="button" data-edit-notifications>Modificar configuración</button><button class="primary" type="submit" hidden>Guardar</button><button class="secondary" type="button" data-cancel-notifications hidden>Cancelar</button></div></div><p class="notification-delivery ${active?'is-active':''}"><i aria-hidden="true"></i>${active?'Envío activo todos los días a las '+escapeHtml(s.time):!s.enabled?'Envíos desactivados':!s.emailConfigured?'Falta configurar el proveedor de correo':'Verificá el email para activar los envíos'}</p><p class="settings-timezone">Horario de Buenos Aires. El envío puede demorar unos minutos.</p></form>${s.email&&!s.emailVerified?`<div class="email-verification"><p>Verificá el correo guardado para recibir el resumen en esa dirección.</p><button class="secondary" data-notify="emailCode" ${s.emailConfigured?'':'disabled'}>Enviar código de verificación</button><button class="secondary" data-email-confirm>Ingresar código</button></div>`:''}</article>`;
+   body.insertAdjacentHTML('beforeend',`<details class="notification-details"><summary>Vista previa y correo de prueba</summary><div class="connection-actions"><button type="button" class="secondary" data-notify="preview">Ver vista previa</button><button type="button" class="secondary" data-notify="sendTest" ${s.emailVerified&&s.emailConfigured?'':'disabled'}>Enviar correo de prueba</button></div></details>`);
    const form=body.querySelector('form');
    editing=false;
    const edit=form.querySelector('[data-edit-notifications]'),save=form.querySelector('[type="submit"]'),cancel=form.querySelector('[data-cancel-notifications]');
@@ -241,11 +260,15 @@
    try{
     const value=await call(operation,data);
     if(operation==='preview'){const d=opDialog('Tu resumen diario','');const pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';pre.textContent=value.text;d.append(pre);message.textContent='Vista previa; no se envió.';}
+    else if(operation==='sendTest')message.textContent='Correo de prueba enviado.';
     else{paint(value);if(operation==='emailCode')message.textContent='Revisá tu correo para obtener el código de verificación.';else showOpNotice('Cambios guardados.');}
    }catch(error){if(previous&&!editing)paint(previous);message.textContent=error.message;}
    finally{controls.forEach((el,i)=>{if(el.isConnected)el.disabled=disabled[i];});working=false;}
   }
-  body.addEventListener('click',e=>{const button=e.target.closest('[data-notify]');if(button)perform(button.dataset.notify);});
+  body.addEventListener('click',e=>{
+   const operation=e.target.closest('[data-notify]')?.dataset.notify;
+   if(operation)perform(operation,operation==='sendTest'?{requestId:crypto.randomUUID()}:{});
+  });
   call().then(paint).catch(error=>{if(section.isConnected)message.textContent=error.message;});
   if(new URL(location.href).searchParams.get('notificaciones')==='cambios')section.scrollIntoView({block:'start'});
  }

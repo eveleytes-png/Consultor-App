@@ -1,4 +1,4 @@
-/* Direct browser–Google connection. Tokens stay in memory, never in storage. */
+/* The browser connects to Google Sheets through the application server. */
 (()=>{
 const KEY='consultor-sheet-binding-v1',config=window.CONSULTOR_GOOGLE_CONFIG;
 const shared=!!window.CONSULTOR_SUPABASE?.enabled;
@@ -6,7 +6,7 @@ const googleSource=!!config?.enabled;
 let startupPending=googleSource;
 const demo=!googleSource&&!shared&&!!window.CONSULTOR_DEMO_DATA;
 let googleReady=false,cloudState=null,sheetReading=false,lastGooglePoll=0,googleError='';
-let serverMode=false,serverIdentity=null;
+let serverMode=googleSource,serverIdentity=null;
 function serverConnected(){return !!(serverIdentity?.authenticated||(serverIdentity?.loginRequired===false&&serverIdentity?.connectionReady===true));}
 let initialNotificationShortcut=true;
 let accessEpoch=0;
@@ -94,49 +94,134 @@ function sourceState(){
  if(!ready){if(cloudError)return 'error';if(cloudReading||sheetReading)return 'loading';if(!demo&&!binding&&!shared)return 'unconfigured';return 'loading';}
  return 'ready';
 }
-function sourceMessage(){const current=sourceState();if(current==='loading')return loadingScreen();if(current==='error')return `<section class="card source-state" role="alert"><h2>No pudimos cargar los datos</h2><p>${escape(googleError||cloudError)}</p><button class="primary" data-retry-source>Reintentar</button></section>`;if(current==='access')return `<section class="card source-state"><h2>Ingresá para consultar tus datos</h2><p>Usá tu cuenta autorizada para acceder a la cartera y las herramientas del consultor.</p><button class="primary" ${serverMode?'data-link-sheet':'data-reconnect'}>Ingresar con Google</button></section>`;return `<section class="card source-state"><h2>Planilla sin configurar</h2><p>Conectá la planilla de tu cartera desde el perfil para comenzar.</p>${linkButton()}</section>`;}
+function sourceMessage(){const current=sourceState();if(current==='loading')return loadingScreen();if(current==='error')return `<section class="card source-state" role="alert"><h2>No pudimos cargar los datos</h2><p>${escape(googleError||cloudError)}</p><button class="primary" data-retry-source>Reintentar</button></section>`;if(current==='access')return `<section class="card source-state"><h2>Ingresá para consultar tus datos</h2><p>Usá tu cuenta autorizada para acceder a la cartera y las herramientas del consultor.</p><button class="primary" ${serverMode?'data-link-sheet':'data-reconnect'}>Ingresar con Google</button></section>`;return `<section class="card source-state"><h2>Conectá tu planilla</h2><p>Vinculá tu Google Sheets para mostrar los datos de tu cartera.</p><button class="primary" data-link-sheet>Conectar mi planilla</button></section>`;}
 // The same state gate is used for initial rendering and later searches/view changes.
 for(const [selector,get,set] of [['#seller-results',()=>renderSellerResults,f=>renderSellerResults=f],['#point-results',()=>renderPointResults,f=>renderPointResults=f],['#action-results',()=>renderActionResults,f=>renderActionResults=f]]){const original=get();set(function(...args){const root=document.querySelector(selector);if(!root)return;if(sourceState()!=='ready'){root.innerHTML=sourceMessage();return;}original(...args);if(selector==='#seller-results'){const message=partialSourceNotice();if(message)root.insertAdjacentHTML('afterbegin',message);}});}
 function renderUnavailable(main){
  if(['sellers','points','acciones'].includes(page)){renderOperations();if(page==='points'){const type=main.querySelector('#point-type');type?.insertAdjacentHTML('beforebegin',filtersButton('point-filters'));type?.remove();main.querySelector('#point-status')?.remove();}}
- else if(page==='inicio'){main.innerHTML=home()+sourceMessage();}
+ else if(page==='inicio'){main.innerHTML=sourceState()==='unconfigured'?sourceMessage():home()+sourceMessage();}
  else if(page==='agenda'){main.innerHTML=agendaScreen();main.querySelector('.calendar-access-message').innerHTML=sourceMessage();}
  else main.innerHTML=sourceMessage();
  main.querySelectorAll('button,input,select,textarea').forEach(el=>{if(!el.matches('[data-retry-source],[data-reconnect],[data-link-sheet],[data-op="seller-list"],[data-op="seller-map"]'))el.disabled=true;});
  decorateControls();
 }
-function render(){name=pages.find(p=>p[0]===page)?.[1]||(page==='agenda'?'Inicio':'Perfil del consultor');document.title='Consultor App · '+name;document.querySelector('header>nav').innerHTML=nav();document.querySelector('.mobile-nav .current').textContent=name;menu.querySelector('nav').innerHTML=nav(true);const main=document.querySelector('main');main.classList.remove('settings-page','user-profile-page');if(googleSource&&startupPending){main.innerHTML=loadingScreen();document.body?.classList?.add('connection-checked');return;}document.body?.classList?.add('connection-checked');if(sourceState()!=='ready'){renderUnavailable(main);return;}if(page==='perfil'){window.renderConsultorProfile();return;}if(page==='usuario'&&shared){profileConfiguration();return;}if(page==='usuario'&&demo){main.innerHTML='<section class="card form"><h2>Perfil del consultor</h2><p>Versión demostrativa con datos del Excel.</p><p>Los cambios se guardan en este navegador y se conservan al recargar.</p></section>';profileConfiguration();return;}if(page==='usuario'){main.innerHTML=`<section class="card form"><h2>Perfil del consultor</h2><h3>Importar planilla</h3>${binding?`<p><strong>${escape(binding.title)}</strong></p><p>Cartera: ${escape(binding.portfolioTitle)}<br>PointsConsultoresApp<br>LinksConsultoresApp</p><p class="muted">Agenda y acciones comerciales: guardado local en este navegador.</p><p class="muted">${ready?'Conectada. Última actualización: '+lastSync:'Planilla vinculada. Reconectá con Google para consultar y guardar datos.'}</p><div class="connection-actions"><button class="secondary" data-reconnect>Reconectar con Google</button><button class="secondary" data-refresh-google ${ready?'':'disabled'}>Actualizar desde Google</button></div><button class="delete-control" data-reset-sheet>Desvincular planilla y restablecer app</button>`:`<p>Vinculá el archivo de Google Sheets que contiene tu cartera.</p><button class="primary" data-link-sheet>Vincular planilla</button>`}</section>`;return;}
+function render(){name=pages.find(p=>p[0]===page)?.[1]||(page==='agenda'?'Inicio':'Perfil del consultor');document.title='Consultor App · '+name;document.querySelector('header>nav').innerHTML=nav();document.querySelector('.mobile-nav .current').textContent=name;menu.querySelector('nav').innerHTML=nav(true);const main=document.querySelector('main');main.classList.remove('settings-page','user-profile-page');if(googleSource&&startupPending){main.innerHTML=loadingScreen();document.body?.classList?.add('connection-checked');return;}document.body?.classList?.add('connection-checked');if(sourceState()==='unconfigured'&&serverIdentity?.authenticated&&page==='usuario'){main.innerHTML=sourceMessage();profileConfiguration();return;}if(sourceState()!=='ready'){renderUnavailable(main);return;}if(page==='perfil'){window.renderConsultorProfile();return;}if(page==='usuario'&&shared){profileConfiguration();if(serverIdentity?.dynamicBinding)main.insertAdjacentHTML('afterbegin',googleConnection());return;}if(page==='usuario'&&demo){main.innerHTML='<section class="card form"><h2>Perfil del consultor</h2><p>Versión demostrativa con datos del Excel.</p><p>Los cambios se guardan en este navegador y se conservan al recargar.</p></section>';profileConfiguration();return;}if(page==='usuario'){main.innerHTML=`<section class="card form"><h2>Perfil del consultor</h2><h3>Importar planilla</h3>${binding?`<p><strong>${escape(binding.title)}</strong></p><p>Cartera: ${escape(binding.portfolioTitle)}<br>PointsConsultoresApp<br>LinksConsultoresApp</p><p class="muted">Agenda y acciones comerciales: guardado local en este navegador.</p><p class="muted">${ready?'Conectada. Última actualización: '+lastSync:'Planilla vinculada. Reconectá con Google para consultar y guardar datos.'}</p><div class="connection-actions"><button class="secondary" data-reconnect>Reconectar con Google</button><button class="secondary" data-refresh-google ${ready?'':'disabled'}>Actualizar desde Google</button></div><button class="delete-control" data-reset-sheet>Desvincular planilla y restablecer app</button>`:`<p>Vinculá el archivo de Google Sheets que contiene tu cartera.</p><button class="primary" data-link-sheet>Vincular planilla</button>`}</section>`;return;}
  if(page==='inicio'){main.innerHTML=partialSourceNotice()+home();if(!ready&&!shared)main.insertAdjacentHTML('afterbegin',lockedMessage('Vinculá tu planilla para consultar tu cartera y agenda.'));}
  else if(page==='agenda'){main.innerHTML=agendaScreen();if(!ready){main.querySelector('.calendar-access-message').innerHTML=lockedMessage('Organizá las actividades y seguimientos de tu cartera.');}}
  else{renderOperations();if(page==='points'){const type=main.querySelector('#point-type'),status=main.querySelector('#point-status');type.insertAdjacentHTML('beforebegin',filtersButton('point-filters'));type.remove();status.remove();}if(!ready){main.querySelector('#action-results,#point-results,#seller-results').innerHTML=lockedMessage({acciones:'Asigná acciones comerciales a los comercios de tu cartera.',points:'Cargá y administrá tus equipos en PointsConsultoresApp.',sellers:'Consultá los comercios de tu cartera y sus ubicaciones.'}[page]);}}
  if(googleSource&&!googleReady){if(page==='inicio'||page==='sellers'||page==='points')main.insertAdjacentHTML('afterbegin',googleConnection());if(page==='points')main.querySelectorAll('button,input,select,textarea').forEach(el=>{if(!el.matches('[data-reconnect],[data-link-sheet]'))el.disabled=true;});main.querySelectorAll('[data-add-link],[data-new-link]').forEach(el=>el.disabled=true);}if(!ready){main.querySelectorAll('button,input,select,textarea').forEach(el=>{if(!el.matches('[data-reconnect],[data-link-sheet]'))el.disabled=true;});}else if(!demo&&!shared){const status=document.createElement('p');status.className='sync-status';status.textContent='Actualizado desde Google '+lastSync+' · Revisamos cambios cada 30 segundos mientras la app está abierta.';main.prepend(status);}if(demo)main.insertAdjacentHTML('afterbegin','<p class="demo-banner" role="status">Demostración · Datos de ejemplo guardados solo en este navegador.</p>');decorateControls();if(shared)main.insertAdjacentHTML('afterbegin',cloudStatus());}
 function script(src){return new Promise((resolve,reject)=>{const old=document.querySelector(`script[src="${src}"]`);if(old?.dataset.loaded)return resolve();const s=old||document.createElement('script');s.src=src;s.onload=()=>{s.dataset.loaded='1';resolve();};s.onerror=()=>{s.remove();reject(Error('No se pudieron cargar los servicios de Google. Revisá tu conexión y reintentá.'));};if(!old)document.head.append(s);});}
-async function auth(){if(!config.clientId||!config.apiKey||!config.appId)throw Error('Falta configurar Google Cloud: Client ID, API key y número de proyecto. Consultá GOOGLE_SETUP.md.');await script('https://accounts.google.com/gsi/client');return new Promise((resolve,reject)=>{google.accounts.oauth2.initTokenClient({client_id:config.clientId,scope:'https://www.googleapis.com/auth/drive.file',include_granted_scopes:false,callback:r=>{if(r.error)return reject(Error(r.error_description||r.error));token=r.access_token;expires=Date.now()+Number(r.expires_in)*1000-60000;resolve();},error_callback:()=>reject(Error('Se cerró o bloqueó la autorización de Google. Podés reintentar.'))}).requestAccessToken({prompt:''});});}
-async function picker(){await script('https://apis.google.com/js/api.js');await new Promise(resolve=>gapi.load('picker',resolve));return new Promise((resolve,reject)=>{const view=new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS).setMimeTypes('application/vnd.google-apps.spreadsheet');new google.picker.PickerBuilder().addView(view).setOAuthToken(token).setDeveloperKey(config.apiKey).setAppId(config.appId).setOrigin(location.origin).setCallback(data=>{if(data.action===google.picker.Action.PICKED)resolve(data.docs[0]);else if(data.action===google.picker.Action.CANCEL)reject(Error('No seleccionaste ningún archivo.'));}).build().setVisible(true);});}
-async function reconnect(){if(serverMode){if(!serverConnected())return openServerLogin();return connectServer();}if(demo)return;try{await auth();gateway?.stop();gateway=new SheetsGateway({token:()=>token,fileId:binding.fileId,portfolioId:binding.portfolioId,stockId:binding.stockId,linksId:binding.linksId});hydrate(await readBoth());googleError='';ready=true;startSync();render();}catch(e){googleError=errorText(e);googleReady=false;render();notice(googleError);}}
+async function reconnect(){if(googleSource){if(!serverConnected())return openServerLogin();return connectServer();}}
 function startSync(){if(demo)return;clearInterval(timer);timer=setInterval(async()=>{if(!document.hidden){if(shared)await refreshCloud();if(gateway&&Date.now()-lastGooglePoll>=(serverMode?5000:30000)){lastGooglePoll=Date.now();await refreshRemote();}}},googleSource&&shared?5000:30000);}
 function googleConnection(){
+ if(googleReady&&serverIdentity?.dynamicBinding)return '<section class="card form"><h3>Google Sheets</h3><p>'+escape(binding?.title||'Planilla vinculada')+'</p><button class="secondary" data-link-sheet>Cambiar planilla</button></section>';
  if(serverMode)return `<section class="card form"><h3>Planilla compartida</h3><p>${googleReady?'BaseApp conectada para todos tus dispositivos.':'Ingresá con tu cuenta autorizada para ver la misma cartera en computadora y celular.'}</p>${googleError?'<p class="form-error" role="alert">'+escape(googleError)+'</p>':''}${googleReady?'<button class="secondary" data-refresh-google>Actualizar desde Google</button>':'<button class="primary" data-link-sheet>Ingresar con Google</button>'}</section>`;
  return `<section class="card form"><h3>Importar planilla</h3><p>${googleReady?'Conectada: '+escape(binding?.portfolioTitle||'BaseApp'):'Vinculá BaseApp para consultar tu cartera y guardar equipos y links en Google Sheets.'}</p>${googleError?'<p class="form-error" role="alert">'+escape(googleError)+'</p>':''}${binding?'<button class="secondary" data-reconnect>Reconectar con Google</button><button class="secondary" data-refresh-google>Actualizar desde Google</button>':'<button class="primary" data-link-sheet>Vincular planilla</button>'}</section>`;
 }
 function resetDialog(){const d=opDialog('Desvincular planilla y restablecer app','<p>Se eliminarán los datos temporales y la configuración de la app, y se desvinculará tu planilla. El archivo de Google Sheets y todas sus pestañas seguirán existiendo sin modificaciones. ¿Querés continuar?</p><div class="form-footer"><button class="secondary" data-modal-close>Cancelar</button><button class="delete-control" data-confirm-reset>Desvincular y restablecer</button></div>');d.querySelector('[data-confirm-reset]').onclick=()=>{if(busy){notice('Esperá a que termine la operación en curso.');return;}clearInterval(timer);gateway?.stop();gateway=null;token='';binding=null;baseline=null;ready=false;clearData();for(const store of [localStorage,sessionStorage])for(const key of Object.keys(store))if(key.startsWith('consultor-')&&key!=='consultor-clean-schema')store.removeItem(key);cardPreferences={title:'n',additional:'d'};actionColumns=[2,3,4,5,6,7];d.close();render();};}
-function openWizard(){if(serverMode){if(serverConnected())connectServer().catch(e=>notice(errorText(e)));else openServerLogin();return;}if(demo||(shared&&!googleSource))return;if(binding){render();return;}if(wizard?.isConnected)return;const d=document.createElement('dialog');wizard=d;d.className='edit-dialog connection-wizard';d.dataset.connectionWizard='';d.setAttribute('aria-label','Importar planilla');d.innerHTML='<div class="section-head"><h2>Importar planilla</h2><button class="menu-close" data-cancel-link aria-label="Cerrar">'+icon('close')+'</button></div><div data-step></div><p class="form-error" role="alert"></p>';document.body.append(d);d.show();document.querySelector('#app').inert=true;document.body.classList.add('op-modal-open');const close=()=>{if(busy)return;d.remove();wizard=null;document.querySelector('#app').inert=false;document.body.classList.remove('op-modal-open');};d.querySelector('[data-cancel-link]').onclick=close;d.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();}});const body=d.querySelector('[data-step]'),err=d.querySelector('[role=alert]');let selected=null,meta=null,temp=null,headers=[],mapping={},portfolioTitle='',portfolioId=null;const step1=()=>{body.innerHTML='<p class="step-label">Paso 1 de 2 · Cómo funciona</p><p>Tu planilla permanece en Google Drive. Consultor App se conecta para mantener los datos actualizados en ambos sentidos: los cambios de Points y links guardados en la app se reflejan en Sheets. La app consulta cambios de las tres pestañas cada 30 segundos mientras está visible y sin formularios abiertos, o al actualizar manualmente. No es una actualización instantánea.</p><p>BaseApp es de solo lectura. No se escribe ni se borra contenido de Google Sheets al vincular. Los encabezados de Points y Links se agregan solo al guardar el primer registro si la pestaña está vacía.</p><p>Google autoriza el acceso al archivo elegido mediante Google Picker. El permiso no aísla pestañas: la app restringe por código las lecturas y escrituras a la cartera seleccionada, Points_ConsultoresApp y Links_ConsultoresApp. Para elegir la cartera, consulta solo los nombres e identificadores de las pestañas.</p><p>La cartera se consulta sin agregar columnas ni modificar sus celdas. Points y links se guardan en las pestañas existentes Points_ConsultoresApp y Links_ConsultoresApp. No se crean, renombran ni recolorean pestañas al vincular. Agenda, acciones, etiquetas y configuraciones permanecen en la base compartida actual. Los datos de la cartera no se copian a Supabase.</p><label class="consent"><input type="checkbox" data-consent> Entiendo cómo funciona la vinculación de mi planilla con Consultor App</label><div class="form-footer"><button class="secondary" data-cancel>Cancelar</button><button class="primary" data-next disabled>Continuar</button></div>';body.querySelector('[data-consent]').onchange=e=>body.querySelector('[data-next]').disabled=!e.target.checked;body.querySelector('[data-next]').onclick=step2;body.querySelector('[data-cancel]').onclick=close;};
-const step2=()=>{body.innerHTML='<p class="step-label">Paso 2 de 2 · Archivo y pestañas</p><p>Seleccioná tu archivo y la cartera BaseApp.</p><button class="primary" data-picker>Seleccionar archivo con Google Picker</button><div data-selection></div><div class="form-footer"><button class="secondary" data-back>Volver</button></div>';body.querySelector('[data-back]').onclick=()=>{err.textContent='';step1();};body.querySelector('[data-picker]').onclick=async e=>{err.textContent='';const button=e.currentTarget;button.disabled=true;try{await auth();d.style.visibility='hidden';try{selected=await picker();}finally{d.style.visibility='';}if(window.CONSULTOR_IMPORT_TARGET&&selected.id!==window.CONSULTOR_IMPORT_TARGET.fileId)throw Error('Seleccioná el archivo que contiene BaseApp.');temp?.stop();temp=new SheetsGateway({token:()=>token,fileId:selected.id});meta=await temp.metadata();const area=body.querySelector('[data-selection]');area.innerHTML=`<p>Archivo: <strong>${escape(meta.properties.title)}</strong></p><label>Pestaña de cartera<select class="input" data-tab><option value="">Seleccionar pestaña</option>${meta.sheets.filter(s=>!['PointsConsultoresApp','LinksConsultoresApp','Points_ConsultoresApp','Links_ConsultoresApp','Stock Points'].includes(s.properties.title)).map(s=>`<option value="${s.properties.sheetId}">${escape(s.properties.title)}</option>`).join('')}</select></label><div data-mapping></div>`;area.querySelector('[data-tab]').onchange=async ev=>{err.textContent='';const output=area.querySelector('[data-mapping]');output.innerHTML='';if(ev.target.value==='')return;portfolioId=Number(ev.target.value);if(window.CONSULTOR_IMPORT_TARGET&&portfolioId!==window.CONSULTOR_IMPORT_TARGET.portfolioId){err.textContent='Seleccioná la pestaña BaseApp indicada para esta importación.';return;}temp.portfolioId=portfolioId;portfolioTitle=meta.sheets.find(s=>s.properties.sheetId===portfolioId).properties.title;try{headers=(await temp.read(temp.fileId,portfolioId,true))[0]||[];if(!headers.length)throw Error('La pestaña está vacía y no tiene encabezados. Agregá una primera fila con Nombre del comercio, Mail, ID, Aceptación, Encuesta valida y Blindaje, y volvé a seleccionarla. Puede estar sin registros.');output.innerHTML=`<h3>Mapeo de columnas</h3><p class="muted">La primera fila debe contener los encabezados. Los campos con * son obligatorios.</p><div class="mapping-grid">${Object.entries(fields).map(([key,label])=>{const guess=headers.findIndex(h=>opNorm(h)===opNorm(label)||({n:['comercio','nombre comercio'],id:['cust_id comercio'],s:['sub-zona'],latlog:['latlong'],whatsapp:['telefono oficial'],telefono1:['telefono1'],d:['ultima fecha contesto']}[key]||[]).includes(opNorm(h)));return `<label>${label}${required.includes(key)?' *':''}<select class="input" data-field="${key}"><option value="-1">No utilizar</option>${headers.map((h,i)=>h?`<option value="${i}" ${i===guess?'selected':''}>${escape(h)} (${i+1})</option>`:'').join('')}</select></label>`;}).join('')}</div><div class="link-preview"><strong>Antes de confirmar</strong><p>Archivo: ${escape(meta.properties.title)}<br>Cartera: ${escape(portfolioTitle)}<br>Equipos: Points_ConsultoresApp (se verificará sin modificar)</p><p>Links: Links_ConsultoresApp (solo lectura durante la vinculación). La cartera no se modificará. Agenda, acciones y configuración conservan su almacenamiento compartido.</p></div><button class="primary" data-confirm-link>Confirmar vinculación</button>`;output.querySelector('[data-confirm-link]').onclick=confirmLink;}catch(error){err.textContent=errorText(error);}};}catch(error){err.textContent=errorText(error);}finally{button.disabled=false;}};};
-async function confirmLink(e){err.textContent='';mapping=Object.fromEntries([...body.querySelectorAll('[data-field]')].map(s=>[s.dataset.field,Number(s.value)]));if(required.some(k=>mapping[k]<0)){err.textContent='Completá todos los campos obligatorios del mapeo.';return;}const used=Object.values(mapping).filter(v=>v>=0);if(new Set(used).size!==used.length){err.textContent='Elegí una columna distinta para cada campo.';return;}busy=true;e.currentTarget.disabled=true;const button=e.currentTarget;try{let portfolio=await temp.read(temp.fileId,portfolioId);const currentHeaders=portfolio[0]||[];if(JSON.stringify(currentHeaders)!==JSON.stringify(headers))throw Error('Los encabezados cambiaron. Volvé a seleccionar la pestaña.');const target=window.CONSULTOR_IMPORT_TARGET;const stockId=googleSource?await temp.selectExisting('stock',target.stockTitle):await temp.ensureStock(),linksId=googleSource?await temp.selectExisting('links',target.linksTitle):await temp.ensureLinks();const candidate={fileId:temp.fileId,title:meta.properties.title,portfolioId,portfolioTitle,stockId,linksId,stockTitle:window.CONSULTOR_IMPORT_TARGET?.stockTitle,linksTitle:window.CONSULTOR_IMPORT_TARGET?.linksTitle,mapping,headers,consentedAt:new Date().toISOString()};binding=candidate;gateway=temp;const data=await readBoth();hydrate(data);localStorage.setItem(KEY,JSON.stringify(candidate));if(googleSource)clearLocalSourceCaches();ready=true;busy=false;close();startSync();render();notice('Planilla vinculada correctamente.');}catch(error){binding=null;gateway=null;googleReady=false;if(!shared)ready=false;sellers.length=0;usefulLinks.length=0;liveEquipment=[];err.textContent=errorText(error);button.disabled=false;}finally{busy=false;}}
-step1();}
+const wizardTabs={
+ source:['Base importada','Contiene los datos importados de Mercado Pago y se usa como fuente de conciliación.'],
+ portfolio:['Base Consultor App','Contiene la cartera que usás para consultar comercios, organizar visitas y conciliar cambios.'],
+ archive:['ComerciosEliminados','Conserva la fecha y los datos de los comercios que das de baja.'],
+ stock:['Points_ConsultoresApp','Registra los equipos Point, su estado y sus entregas.'],
+ links:['Links_ConsultoresApp','Guarda tus enlaces de trabajo y favoritos.']
+};
+function openWizard(){
+ if(!serverConnected())return openServerLogin();
+ if(!serverIdentity?.dynamicBinding)return connectServer();
+ const existing=serverIdentity.sheetLinked;
+ const dialog=opDialog(existing?'Cambiar planilla':'Conectar mi planilla',
+  '<p>Compartí tu planilla existente con la cuenta de servicio de tu instalación.</p>'+
+  '<p>En Google Sheets, seleccioná A1 de una pestaña existente y abrí <strong>Datos → Rangos con nombre</strong>. Guardá esta marca:</p>'+
+  '<p><code>'+escape(serverIdentity.bindingMarker||'')+'</code></p>'+
+  '<form><label>Enlace de Google Sheets<input class="input" type="url" name="link" required placeholder="https://docs.google.com/spreadsheets/d/…"></label>'+
+  (existing?'<label><input type="checkbox" name="replace"> Confirmo que quiero reemplazar la planilla actual</label>':'')+
+  '<div data-sheet-scan></div><p class="form-error" role="alert"></p>'+
+  '<button class="secondary" type="button" data-scan-sheet>Revisar pestañas</button> '+
+  '<button class="primary" type="submit" disabled>Validar y vincular</button></form>');
+ dialog.dataset.connectionWizard='';
+ const form=dialog.querySelector('form'),err=form.querySelector('[role="alert"]');
+ const button=form.querySelector('[type="submit"]'),scanButton=form.querySelector('[data-scan-sheet]');
+ const list=form.querySelector('[data-sheet-scan]');
+ let mapping={},scan=null,working=false;
+ const request=async(operation,extra={})=>{
+  const response=await fetch('/api/sheets',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({operation,link:form.elements.link.value,tabs:mapping,
+    confirmReplace:!!form.elements.replace?.checked,bindingVersion:serverIdentity.bindingVersion,...extra})});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'No se pudo verificar la planilla.');
+  return result;
+ };
+ const enable=()=>{button.disabled=working||!scan||scan.missing.some(role=>mapping[role]===undefined);};
+ const perform=async(operation)=>{
+  if(working)return;
+  working=true;scanButton.disabled=true;form.elements.link.disabled=true;enable();err.textContent='';
+  try{await operation();}catch(error){err.textContent=errorText(error);}
+  finally{working=false;scanButton.disabled=false;form.elements.link.disabled=false;enable();}
+ };
+ const paint=()=>{
+  let html='';
+  for(const role of scan.missing){
+   const [title,purpose]=wizardTabs[role], assigned=Object.values(scan.assigned);
+   const options=scan.available.filter(tab=>!assigned.includes(tab.sheetId)||mapping[role]===tab.sheetId);
+   html+='<fieldset><legend>No encontramos la pestaña «'+escape(title)+'»</legend><p>'+escape(purpose)+'</p>'+
+    '<label>Seleccionar una pestaña existente<select class="input" data-sheet-role="'+role+'"><option value="">Elegí una pestaña</option>'+
+    options.map(tab=>'<option value="'+tab.sheetId+'" '+(mapping[role]===tab.sheetId?'selected':'')+'>'+escape(tab.title)+'</option>').join('')+
+    '</select></label><button class="secondary" type="button" data-create-tab="'+role+'">Crear '+escape(title)+'</button></fieldset>';
+  }
+  list.innerHTML=html||'<p role="status">Identificamos las cinco pestañas. Podés validar y vincular el archivo.</p>';
+ };
+ const scanFile=async()=>{scan=await request('scanSheet');paint();};
+ dialog.addEventListener('cancel',event=>{if(working)event.preventDefault();});
+ form.elements.link.addEventListener('input',()=>{scan=null;mapping={};list.innerHTML='';err.textContent='';enable();});
+ scanButton.addEventListener('click',()=>{if(form.elements.link.reportValidity())perform(scanFile);});
+ list.addEventListener('change',event=>{
+  const select=event.target.closest('[data-sheet-role]');
+  if(!select)return;
+  const role=select.dataset.sheetRole;
+  if(select.value==='')delete mapping[role];
+  else mapping[role]=Number(select.value);
+  enable();
+ });
+ list.addEventListener('click',event=>{
+  const create=event.target.closest('[data-create-tab]');
+  if(!create||working)return;
+  const role=create.dataset.createTab,[title,purpose]=wizardTabs[role];
+  if(mapping[role]!==undefined){err.textContent='Quitá primero la selección de la pestaña existente.';return;}
+  if(!window.confirm('¿Querés crear únicamente la pestaña «'+title+'»? '+purpose))return;
+  perform(async()=>{await request('createMissingTab',{role,confirmCreate:true});await scanFile();});
+ });
+ form.addEventListener('submit',event=>{
+  event.preventDefault();
+  perform(async()=>{
+   await request('bindSheet');
+   dialog.close();clearSessionMemory();binding=null;
+   await connectServer();
+   if(googleReady)notice('Planilla vinculada.');
+  });
+ });
+}
 async function serverStatus(){const r=await fetch('/api/sheets',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000)});if(!r.ok||!r.headers.get('content-type')?.includes('application/json'))return null;return r.json();}
 function mappedServerHeaders(headers){return mapPortfolioHeaders(headers);}
 async function connectServer(){
- const status=await serverStatus();if(!status?.configured){startupPending=false;render();return;}
- serverMode=true;serverIdentity=status;if(cloud)cloud.config.server=!!status.privateStateEnabled;
+ const status=await serverStatus();if(!status?.configured){startupPending=false;serverMode=true;googleError='Falta configurar esta instalación en Vercel.';render();return;}
+ serverMode=true;serverIdentity=status;
  if(wizard){wizard.querySelector('[data-cancel-link]')?.click();}
  if(!serverConnected()){clearSessionMemory();googleError='';startupPending=false;render();return;}
+ if(status.dynamicBinding&&!status.sheetLinked){
+  clearSessionMemory();binding=null;startupPending=false;googleError='';clearInterval(timer);render();return;
+ }
  if(busy||sheetReading||cloudReading){setTimeout(()=>connectServer().catch(e=>{startupPending=false;googleError=errorText(e);render();}),300);return;}
  sheetReading=true;
  try{
-  const target=window.CONSULTOR_IMPORT_TARGET;
-  gateway?.stop();gateway=new SheetsGateway({server:true,fileId:target.fileId,portfolioId:target.portfolioId});
-  const meta=await gateway.metadata();const headers=(await gateway.read(target.fileId,target.portfolioId,true))[0]||[],mapping=mappedServerHeaders(headers);
+  gateway?.stop();gateway=new SheetsGateway({server:true});gateway.bindingVersion=status.bindingVersion||undefined;
+  const meta=await gateway.metadata();
+  const portfolioTitle='Base Consultor App',stockTitle='Points_ConsultoresApp',linksTitle='Links_ConsultoresApp';
+  const portfolioId=meta.sheets?.find(tab=>tab.properties?.title===portfolioTitle)?.properties?.sheetId;
+  if(!meta.spreadsheetId||!Number.isInteger(portfolioId))throw Error('No se pudo verificar la planilla configurada.');
+  gateway.fileId=meta.spreadsheetId;gateway.portfolioId=portfolioId;
+  const target={fileId:meta.spreadsheetId,portfolioId,portfolioTitle,stockTitle,linksTitle};
+  const headers=(await gateway.read(target.fileId,target.portfolioId,true))[0]||[],mapping=mappedServerHeaders(headers);
   if(required.some(key=>mapping[key]<0))throw Error('Faltan columnas requeridas en BaseApp: '+required.filter(key=>mapping[key]<0).map(key=>fields[key]).join(', '));
   const stockId=await gateway.selectExisting('stock',target.stockTitle),linksId=await gateway.selectExisting('links',target.linksTitle);
   binding={...target,title:meta.properties.title,stockId,linksId,mapping,headers};

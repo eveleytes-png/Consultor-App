@@ -1,3 +1,4 @@
+import {fixtureEnv,fixtureCookie,sheetFixture} from './installation-fixtures.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,7 +23,7 @@ test('Vacíos, cero, números localizados, errores y columnas cambiadas',()=>{
 });
 test('Persistencia por cuenta, conflictos y sin alterar configuración ni datos de comercios',async()=>{
  const states=new Map(),store={async read(owner){return {state:structuredClone(states.get(owner)||{time:'09:00',visitVisualization:{mode:'manual'},jobs:{}})};},async update(owner,fn){const {state}=await this.read(owner);fn(state);states.set(owner,state);},call(){throw Error('No debe acceder a datos compartidos');}};
- const call=async(owner,body)=>{const env={APP_ORIGIN:'https://fixture.test',GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test',AUTH_ALLOWED_EMAILS:owner};const handler=createStateHandler({env,store,google:async()=>({valueRanges:[{valueRange:{values:[headers]}}]})});const res={setHeader(){},status(n){this.code=n;return this;},json(value){this.value=value;return this;}};await handler({method:'POST',headers:{origin:env.APP_ORIGIN},body:{operation:'bobbinVisualization',...body}},res);return res;};
+ const call=async(owner,body)=>{const env={...fixtureEnv,APP_ORIGIN:'https://fixture.test',GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test',AUTH_ALLOWED_EMAILS:owner};const handler=createStateHandler({env,store,google:async(_c,path)=>path.startsWith('?fields=')?sheetFixture:({valueRanges:[{valueRange:{values:[headers]}}]})});const res={setHeader(){},status(n){this.code=n;return this;},json(value){this.value=value;return this;}};await handler({method:'POST',headers:{cookie:fixtureCookie(env),origin:env.APP_ORIGIN},body:{operation:'bobbinVisualization',...body}},res);return res;};
  assert.equal((await call('a',{method:'GET'})).value.settings.column,'');
  assert.equal((await call('a',{method:'PUT',expectedRevision:0,settings:{column:'Bobinas a entregar'}})).code,200);
  assert.equal((await call('a',{method:'GET'})).value.settings.column,'Bobinas a entregar');assert.equal((await call('b',{method:'GET'})).value.settings.column,'');

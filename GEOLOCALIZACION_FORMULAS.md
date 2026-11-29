@@ -86,4 +86,4 @@ Regresión de navegador existente: escritorio y móviles de 390/320 px, navegaci
 Se regeneró el service worker y se verificó sintaxis de los scripts modificados. Las pruebas no escribieron en la planilla real ni consultaron Geoapify con direcciones reales. No se realizó despliegue.
 
 ## Adaptación para publicar
-Se integraron los cambios sobre main 7015a7c, conservando la fuente vigente «Base Consultor App» (sheetId 192864634), el diseño actual de fichas y configuración, los indicadores y la compilación build-static.cjs. Las fuentes del repositorio están en su raíz; dist se genera al compilar. No se reemplazó la configuración de publicación por la copia histórica local ni se agregó PWA al proyecto remoto.
+Se integraron los cambios sobre main 7015a7c, conservando la fuente vigente «Base Consultor App», el diseño actual de fichas y configuración, los indicadores y la compilación build-static.cjs. Las fuentes del repositorio están en su raíz; dist se genera al compilar. No se reemplazó la configuración de publicación por la copia histórica local ni se agregó PWA al proyecto remoto.

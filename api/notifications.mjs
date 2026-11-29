@@ -15,7 +15,12 @@ export function createNotificationHandler({env=process.env,service=new Notificat
    }
    const owner=requireConsultant(req,env);
    const privateSession=readSession(req.headers.cookie,serverConfig(env))?.email===owner;
-   if(req.method==='GET')return res.status(200).json(await service.status(owner,privateSession));
+   if(req.method==='GET'){
+    const status=await service.status(owner,privateSession);
+    if(req.query?.reviewLink==='true'&&status.bindingVersion&&req.query.bindingVersion!==status.bindingVersion)
+     return res.status(409).json({error:'Este enlace corresponde a una planilla anterior. Abrí Mi cartera para conciliar la planilla vigente.'});
+    return res.status(200).json(status);
+   }
    if(req.method!=='POST')return res.status(405).json({error:'Método no permitido.'});
    switch(b?.operation){
     case 'configure':await service.configure(owner,b);break;
@@ -28,7 +33,7 @@ export function createNotificationHandler({env=process.env,service=new Notificat
      await service.reviewChanges(owner);break;
     case 'applyPortfolioChanges': {
      if(!privateSession)return res.status(401).json({error:'Ingresá con tu cuenta de Google para confirmar cambios.'});
-     const results=await service.workflow.apply(owner,b.kind,b.ids,b.confirmedAt);
+     const results=await service.workflow.apply(owner,b.kind,b.ids,b.confirmedAt,b.bindingVersion);
      return res.status(200).json({...await service.status(owner,privateSession),results});
     }
     case 'sendTest':return res.status(200).json(await service.sendTest(owner,b.requestId));

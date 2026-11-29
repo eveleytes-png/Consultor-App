@@ -1,19 +1,21 @@
+import {fixtureEnv,sheetFixture} from './installation-fixtures.mjs';
 import assert from 'node:assert/strict';
 import {createHandler} from '../api/sheets.mjs';
-const env={CONSULTOR_REQUIRE_LOGIN:"true",GOOGLE_SELLER_WRITES_ENABLED:"true",GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test',AUTH_SECRET:'test-only-secret-at-least-32-characters',AUTH_ALLOWED_EMAILS:'owner@example.com'};
-const origin='https://consultor-app.vercel.app';
+const env={...fixtureEnv,CONSULTOR_REQUIRE_LOGIN:"true",GOOGLE_SELLER_WRITES_ENABLED:"true",GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test',AUTH_SECRET:'test-only-secret-at-least-32-characters',AUTH_ALLOWED_EMAILS:'owner@example.com'};
+const origin='https://fixture.test';
 const headers=Array.from({length:16},(_,i)=>i===15?'Cust_id comercio':i===0?'Mail':'Column '+i);
 let rows=[headers,['mail@example.com',...Array(14).fill(''),'123']],writes=[],locked=false,marked=false;
 const handler=createHandler({env,verifyIdentity:async()=>({email:'owner@example.com',email_verified:true}),lock:async method=>{if(method==='acquire'){if(locked)return false;locked=true;return true;}if(method==='mark'){marked=true;return true;}locked=false;return true;},googleRequest:async(c,path,body)=>{
+ if(path.startsWith('?fields='))return sheetFixture;
  if(path.startsWith('?ranges=')){const a=decodeURIComponent(path.split('&')[0].slice(8)).match(/!([A-O])(\d+)/),v=rows[Number(a[2])-1]?.[a[1].charCodeAt(0)-65];return {sheets:[{data:[{rowData:[{values:[{userEnteredValue:v===undefined?{}:String(v).startsWith('=')?{formulaValue:v}:{stringValue:v}}]}]}]}]};}
- if(path.includes('batchGet'))return {valueRanges:body.dataFilters.map(f=>{const r=f.gridRange;let values=r.sheetId===192864634?structuredClone(rows):[];if(r.startColumnIndex!==undefined)values=values.slice(r.startRowIndex,r.endRowIndex).map(row=>row.slice(r.startColumnIndex,r.endColumnIndex));if(body.valueRenderOption!=='FORMULA')values=values.map(row=>row.map(v=>String(v).startsWith('=')?'calculated':v));return {dataFilters:[f],valueRange:{values}};})};
+ if(path.includes('batchGet'))return {valueRanges:body.dataFilters.map(f=>{const r=f.gridRange;let values=r.sheetId===101?structuredClone(rows):[];if(r.startColumnIndex!==undefined)values=values.slice(r.startRowIndex,r.endRowIndex).map(row=>row.slice(r.startColumnIndex,r.endColumnIndex));if(body.valueRenderOption!=='FORMULA')values=values.map(row=>row.map(v=>String(v).startsWith('=')?'calculated':v));return {dataFilters:[f],valueRange:{values}};})};
  writes.push(body);const u=body.requests[0].updateCells,v=u.rows[0].values[0].userEnteredValue;rows[u.range.startRowIndex][u.range.startColumnIndex]=v.formulaValue??v.stringValue;if(u.range.startColumnIndex===0)rows[u.range.startRowIndex][15]='789';return {};
 }});
 async function call(body,cookie=''){const response={setHeader(k,v){this[k]=v;},status(n){this.code=n;return this;},json(value){this.data=value;}};await handler({method:'POST',headers:{origin,cookie},body},response);return response;}
 const login=await call({operation:'login',credential:'test'});const cookie=login['Set-Cookie'];
 const edit=(column,value,expected='')=>({operation:'editSeller',sellerId:'123',column,value,expected,header:headers[column]});
 assert.equal((await call(edit(1,'new'),cookie)).code,200);assert.equal(writes.length,1);assert.equal(marked,true);assert.equal(locked,false);
-assert.deepEqual(writes[0].requests[0].updateCells.range,{sheetId:192864634,startRowIndex:1,endRowIndex:2,startColumnIndex:1,endColumnIndex:2});assert.equal(rows[1][15],'123');
+assert.deepEqual(writes[0].requests[0].updateCells.range,{sheetId:101,startRowIndex:1,endRowIndex:2,startColumnIndex:1,endColumnIndex:2});assert.equal(rows[1][15],'123');
 assert.equal((await call(edit(1,'overwrite'),cookie)).code,409);assert.equal(writes.length,1);
 for(const column of [15,16,62,-1])assert.equal((await call(edit(column,'forbidden'),cookie)).code,400);
 assert.equal((await call(edit(0,'','mail@example.com'),cookie)).code,400);
