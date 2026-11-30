@@ -11,12 +11,14 @@ export function createStateHandler({env=process.env,store=new NotificationStore(
    if(req.method!=='POST')return res.status(405).json({error:'Método no permitido.'});
    const b=typeof req.body==='string'?JSON.parse(req.body):req.body;
    if(!b||JSON.stringify(b).length>2100000)throw Error('Solicitud inválida.');
+   const config=serverConfig(env);
+   const portfolioId=config.source?.portfolioId??192864634;
    if(b.operation==='bobbinVisualization'){
     if(b.method==='GET'){const {state}=await store.read(owner);return res.status(200).json({settings:state.bobbinVisualization||{column:''},revision:state.bobbinVisualizationRevision||0});}
     if(b.method!=='PUT'||!Number.isSafeInteger(b.expectedRevision)||b.expectedRevision<0||typeof b.settings?.column!=='string'||b.settings.column.length>500)throw Error('Solicitud inválida.');
     const settings={column:b.settings.column};
     if(settings.column){
-     const result=await google(serverConfig(env),'/values:batchGetByDataFilter',{dataFilters:[{gridRange:{sheetId:192864634,startRowIndex:0}}],majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'},'read');
+     const result=await google(config,'/values:batchGetByDataFilter',{dataFilters:[{gridRange:{sheetId:portfolioId,startRowIndex:0,endRowIndex:1}}],majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'},'read');
      const headers=result.valueRanges?.[0]?.valueRange?.values?.[0];
      if(!Array.isArray(headers))throw Object.assign(Error('No se pudieron verificar las columnas de la cartera.'),{status:503});
      if(!bobbins.columns(headers).some(c=>c.header===settings.column))throw Object.assign(Error('Seleccioná una columna disponible en tu cartera.'),{status:400});
@@ -31,7 +33,7 @@ export function createStateHandler({env=process.env,store=new NotificationStore(
     if(b.method!=='PUT'||!Number.isSafeInteger(b.expectedRevision)||b.expectedRevision<0)throw Error('Solicitud inválida.');
     let columns=[];
     if(b.settings?.mode==='manual'){
-     const result=await google(serverConfig(env),'/values:batchGetByDataFilter',{dataFilters:[{gridRange:{sheetId:192864634,startRowIndex:0}}],majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'},'read');
+     const result=await google(config,'/values:batchGetByDataFilter',{dataFilters:[{gridRange:{sheetId:portfolioId,startRowIndex:0}}],majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'},'read');
      const values=result.valueRanges?.[0]?.valueRange?.values;
      if(!Array.isArray(values)||!values.length)throw Object.assign(Error('No se pudieron verificar las columnas de la cartera.'),{status:503});
      columns=visits.dateColumns(values[0],values.slice(1));
