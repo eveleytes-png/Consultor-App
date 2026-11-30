@@ -24,4 +24,9 @@ vm.runInContext("sellerSearch='';sellerFilters.accept=''",ctx);ctx.filteredSelle
 console.log('PASS: changing search or filters reframes all matching coordinates; clearing criteria reframes again; unchanged criteria preserve manual zoom across refresh.');
 console.log('PASS: dense, sparse and dispersed zones include every filtered zone seller with padding and max zoom 15; all markers selectable without recentering; coincident sellers cycle; unlabelled zones use geographic distance.');
 console.log('PASS: refresh preserves viewport; navigation resets it; nearby marker clicks zoom before selecting; empty-map click closes card; no seller list below map.');
+vm.runInContext("portfolioHeaders.splice(0,portfolioHeaders.length,'Dirección')",ctx);
+ctx.filteredSellers=()=>[{id:'coords',latlog:[-27,-55],sourceValues:['Ejemplo 10']},{id:'address',latlog:'',sourceValues:['Ejemplo 20']},{id:'empty',latlog:' ',sourceValues:['']}];
+await render();
+assert.match(root.innerHTML,/Sin ubicación: <strong>2<\/strong>/);
+assert.match(root.innerHTML,/Ubicación planilla: <strong>1<\/strong>/);
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -119,7 +119,7 @@ exportActions=()=>openPlanillaDialog('actions');
 window.showUnlocatedSellers=function(rows){
  const d=opDialog('Comercios sin ubicación',`<div class="unlocated-dialog-toolbar"><p class="muted">${rows.length} comercios</p><button type="button" class="secondary" data-export-unlocated ${rows.length?'':'disabled'}>Descargar planilla</button></div><div class="unlocated-sellers">${rows.map(liveSellerCard).join('')||'<p class="muted">No hay comercios sin ubicación con estos criterios.</p>'}</div>`,true);
  d.classList.add('unlocated-dialog');
- d.refreshUnlocated=()=>{rows=filteredSellers().filter(s=>!sellerCoordinates(s));d.querySelector('.unlocated-sellers').innerHTML=rows.map(liveSellerCard).join('')||'<p class="muted">No hay comercios sin ubicación con estos criterios.</p>';d.querySelector('.unlocated-dialog-toolbar p').textContent=rows.length+' comercios';d.querySelector('[data-export-unlocated]').disabled=!rows.length;};
+ d.refreshUnlocated=()=>{rows=filteredSellers().filter(s=>!sellerHasLatLong(s));d.querySelector('.unlocated-sellers').innerHTML=rows.map(liveSellerCard).join('')||'<p class="muted">No hay comercios sin ubicación con estos criterios.</p>';d.querySelector('.unlocated-dialog-toolbar p').textContent=rows.length+' comercios';d.querySelector('[data-export-unlocated]').disabled=!rows.length;};
  d.querySelector('[data-export-unlocated]').onclick=()=>exportPortfolio(rows);
 };
 window.refreshUnlocatedSellers=()=>document.querySelectorAll('dialog[open].unlocated-dialog').forEach(d=>d.refreshUnlocated?.());
