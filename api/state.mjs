@@ -46,7 +46,8 @@ export function createStateHandler({env=process.env,store=new NotificationStore(
     return res.status(200).json({settings,revision:b.expectedRevision+1});
    }
    const reads=['consultor_shared_state?id=eq.demo&select=revision,sellers,data','consultor_shared_state?id=eq.demo&select=revision'];
-   if(config.source&&(reads.includes(b.path)||b.path==='rpc/consultor_save_demo')){
+   const workspacePreference=b.path==='rpc/consultor_update_details'&&['card','detailColumns','actionColumns'].includes(b.data?.change?.kind);
+   if(config.source&&(reads.includes(b.path)||b.path==='rpc/consultor_save_demo'||workspacePreference)){
     const key=owner+'#workspace#'+config.source.fileId;
     const sections=['activities','actions','assignments'];
     const workspace=state=>state.workspace||{revision:0,sellers:[],data:{activities:[],actions:[],assignments:[],links:[],equipment:[]}};
@@ -54,12 +55,25 @@ export function createStateHandler({env=process.env,store=new NotificationStore(
      const row=workspace((await store.read(key)).state);
      return res.status(200).json([b.path===reads[0]?row:{revision:row.revision}]);
     }
-    const {expected_revision:revision,new_data:data}=b.data||{};
-    if(b.method!=='POST'||b.path!=='rpc/consultor_save_demo'||!Number.isSafeInteger(revision)||!sections.every(section=>Array.isArray(data?.[section])))throw Error('Solicitud inválida.');
+    const {expected_revision:revision,new_data:data,change}=b.data||{};
+    if(b.method!=='POST'||!Number.isSafeInteger(revision)||(!workspacePreference&&!sections.every(section=>Array.isArray(data?.[section]))))throw Error('Solicitud inválida.');
+    let patch;
+    if(workspacePreference){
+     const column=value=>typeof value==='string'&&/^c\d{1,3}$/.test(value);
+     const columns=(values,max)=>Array.isArray(values)&&values.length<=max&&values.every(column)&&new Set(values).size===values.length;
+     if(change.kind==='card'){
+      if(!column(change.title)||!columns(change.additionalColumns,1))throw Object.assign(Error('Elegí columnas válidas para la ficha.'),{status:400});
+      patch={card:{title:change.title,additional:change.additionalColumns[0]||'',additionalColumns:change.additionalColumns}};
+     }else{
+      if(!columns(change.columns,1000))throw Object.assign(Error('Elegí columnas válidas para mostrar.'),{status:400});
+      patch={[change.kind]:change.columns};
+     }
+    }
     const row=await store.update(key,state=>{
      const previous=workspace(state);
      if(previous.revision!==revision)throw Object.assign(Error('Otro dispositivo guardó cambios. Actualizá antes de reintentar.'),{status:409});
-     state.workspace={...previous,revision:revision+1,data:{...previous.data,...Object.fromEntries(sections.map(section=>[section,data[section]]))}};
+     const changes=patch?{settings:{...previous.data.settings,...patch}}:Object.fromEntries(sections.map(section=>[section,data[section]]));
+     state.workspace={...previous,revision:revision+1,data:{...previous.data,...changes}};
      return state.workspace;
     });
     return res.status(200).json(row);
