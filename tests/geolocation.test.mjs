@@ -21,6 +21,13 @@ assert.deepEqual(coordinates(' -27.3 ; -55.9 '),[-27.3,-55.9]);assert.equal(addr
 let calls=0,clock=0;const geocode=createGeocoder({env:{GEOAPIFY_API_KEY:'server-secret'},now:()=>clock,request:async url=>{calls++;assert.equal(url.hostname,'api.geoapify.com');return {ok:true,json:async()=>exact};}});
 await Promise.all([geocode(address),geocode(address)]);assert.equal(calls,1);await geocode(address);assert.equal(calls,1);clock=86400001;await geocode(address);assert.equal(calls,2);
 assert.equal((await createGeocoder({env:{}})(address)).status,'unavailable');
+const localGeocoder=createGeocoder({env:{},request:async()=>assert.fail('A full Plus Code needs no external lookup')});
+const plus=await localGeocoder('Referencia 8FVC9G8F+6W, Zúrich');
+assert.equal(plus.status,'resolved');
+assert(Math.abs(plus.coordinates[0]-47.365562)<.000001);
+assert(Math.abs(plus.coordinates[1]-8.524813)<.000001);
+assert.equal((await localGeocoder('VC9G8F+6W, Zúrich')).status,'unavailable');
+assert.equal((await localGeocoder('8FVC9G8F+6WW, Zúrich')).status,'resolved');
 const failing=createGeocoder({env:{GEOAPIFY_API_KEY:'x'},request:async()=>{throw Error('offline');}});assert.equal((await failing(address)).coordinates,null);
 const sellers=[{id:'1',latlog:'-28,-56',sourceValues:['',address]},{id:'2',latlog:'',sourceValues:['',address]}];
 const ctx=vm.createContext({window:{},Date,Map,Set,Array,sellers,portfolioHeaders:['Mail','Dirección'],page:'inicio',document:{querySelector(){return null;}},parseLatLog:coordinates});
