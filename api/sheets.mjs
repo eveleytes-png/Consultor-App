@@ -2,6 +2,7 @@
 import {createHmac,timingSafeEqual,randomUUID} from 'node:crypto';
 import {createGeocoder,coordinates,addressColumn} from '../lib/geolocation.mjs';
 import {sheetLock} from './sheets-lock.mjs';
+import portfolio from '../home.js';
 export const FILE='1yKyxi4zM3XBVc7-XY3gDZ9TiWrdpbnTdoOUq5p9n73E';
 const TABS={192864634:'Base Consultor App',500157585:'Points_ConsultoresApp',1266882678:'Links_ConsultoresApp'};
 const CLIENT='503544568734-pb0dmd3mud6in8eeiigvpps8v26u6s5v.apps.googleusercontent.com';
@@ -9,6 +10,20 @@ const COOKIE='__Host-consultor-session';
 const META='?fields=spreadsheetId,properties(title),sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))';
 const googleClients=new Map();
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
+function sellerMatches(rows,sellerId){
+ const {id,e}=portfolio.mapPortfolioHeaders(rows[0]||[]);
+ if(id<0||e<0)return [];
+ const matches=[];
+ for(let index=1;index<rows.length;index++){
+  const row=rows[index],stableId=String(row[id]??'');
+  const email=portfolio.normalizeAnswer(row[e]);
+  const key=stableId.trim()?stableId:email?'sheet-mail:'+email:'';
+  if(key!==sellerId)continue;
+  if(!stableId.trim()&&rows.slice(1).filter(candidate=>portfolio.normalizeAnswer(candidate[e])===email).length!==1)return [];
+  matches.push({row,index});
+ }
+ return matches;
+}
 const b64=value=>Buffer.from(value).toString('base64url');
 export function sellerCellValue(column,value){return column>=7&&value.startsWith('=')?{formulaValue:value}:{stringValue:value};}
 function config(env){return {source:alternateSource(env),email:env.GOOGLE_SERVICE_ACCOUNT_EMAIL,key:env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.replace(/\\n/g,'\n'),secret:env.AUTH_SECRET,client:env.AUTH_GOOGLE_ID||CLIENT,origin:env.APP_ORIGIN||'https://consultor-app.vercel.app',allowed:(env.AUTH_ALLOWED_EMAILS||'eveleytes@gmail.com').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean)};}
@@ -121,7 +136,7 @@ return async(req,res)=>{
   if(body.operation==='formulaConsent'){
    const {sellerId,column,expected,value,header,step,token}=body;
    if(Object.keys(body).some(k=>!['operation','sellerId','column','expected','value','header','step','token'].includes(k))||typeof sellerId!=='string'||!sellerId||sellerId.length>200||!Number.isInteger(column)||column<0||column>14||typeof expected!=='string'||typeof value!=='string'||value.length>10000||typeof header!=='string'||![1,2].includes(step))throw fail('Confirmación inválida.');
-   const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0}),matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[15]??'')===sellerId);
+   const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0}),matches=sellerMatches(rows,sellerId);
    if(matches.length!==1||rows[0]?.[column]!==header)throw fail('Cambió el comercio o el campo. Actualizá antes de guardar.',409);
    const cell=await cellDetails(c,matches[0].index,column);if(!cell.hasFormula||cell.value!==expected)throw fail('La fórmula cambió. Cerrá la edición y revisá el dato.',409);
    const binding={sellerId,column,expected,value,header};
@@ -131,7 +146,7 @@ return async(req,res)=>{
   if(body.operation==='sellerCell'){
 
    if(Object.keys(body).some(k=>!['operation','sellerId','column'].includes(k))||typeof body.sellerId!=='string'||!body.sellerId||body.sellerId.length>200||!Number.isInteger(body.column)||body.column<0||body.column>14)throw fail('Solo se editan celdas de A a O.');
-   const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0});const matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[15]??'')===body.sellerId);
+   const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0});const matches=sellerMatches(rows,body.sellerId);
    if(matches.length!==1)throw fail('No se encuentra un comercio único con ese ID.',409);
    return send(200,{...await cellDetails(c,matches[0].index,body.column),header:String(rows[0]?.[body.column]??'')});
   }
@@ -139,7 +154,7 @@ return async(req,res)=>{
    const {sellerId,columns}=body;
    if(typeof sellerId!=='string'||!sellerId||sellerId.length>200||!Array.isArray(columns)||!columns.length||columns.length>15||new Set(columns).size!==columns.length||columns.some(c=>!Number.isInteger(c)||c<0||c>14))throw fail('Solo se consultan celdas de A a O.');
    const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0});
-   const matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[15]??'')===sellerId);
+   const matches=sellerMatches(rows,sellerId);
    if(matches.length!==1)throw fail('No se encuentra un comercio único con ese ID.',409);
    const row=matches[0].index+1;
    const range=encodeURIComponent("'Base Consultor App'!A"+row+":O"+row);
@@ -164,9 +179,9 @@ return async(req,res)=>{
    let writing=false,confirmed=false;
    try{
     const read=()=>readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0});
-    const rows=await read();const idColumn=rows[0]?.findIndex(h=>String(h).trim().toLowerCase()==='cust_id comercio');
-    if(idColumn!==15||String(rows[0]?.[column]??'')!==header)throw fail('Cambió la estructura de BaseApp. Actualizá antes de guardar.',409);
-    const matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[idColumn]??'')===sellerId);
+    const rows=await read();const {id:idColumn,e:emailColumn}=portfolio.mapPortfolioHeaders(rows[0]||[]);
+    if(idColumn<15||emailColumn!==0||String(rows[0]?.[column]??'')!==header)throw fail('Cambió la estructura de BaseApp. Actualizá antes de guardar.',409);
+    const matches=sellerMatches(rows,sellerId);
     if(matches.length!==1)throw fail('No se encuentra un comercio único con ese ID.',409);
     const {row,index}=matches[0],original=await cellDetails(c,index,column);if(original.value!==expected)throw fail('Este dato cambió en Sheets u otro dispositivo. Cerrá la edición y revisá el valor actualizado.',409);
     if(column===0&&(!value.trim()||rows.some((r,i)=>i>0&&i!==index&&String(r[0]??'').trim().toLowerCase()===value.trim().toLowerCase())))throw fail('El mail es obligatorio y no puede repetirse.');
@@ -176,7 +191,8 @@ return async(req,res)=>{
     generation++;snapshot=null;snapshotAt=0;snapshotPending=null;
     try{await googleRequest(c,':batchUpdate',{requests:[{updateCells:{range:{sheetId:c.source?.portfolioId??192864634,startRowIndex:index,endRowIndex:index+1,startColumnIndex:column,endColumnIndex:column+1},rows:[{values:[{userEnteredValue:sellerCellValue(column,value)}]}],fields:'userEnteredValue'}}]},'write');}
     catch(error){if([400,401,403,404].includes(error.response?.status))confirmed=true;throw fail('No se pudo confirmar el guardado en Google. Revisá BaseApp antes de volver a guardar.',502);}
-    const after=await read();if((column!==0&&String(after[index]?.[15]??'')!==sellerId)||await rawCell(c,index,column)!==value)throw fail('Google recibió el cambio, pero el dato volvió a cambiar. Revisá BaseApp antes de reintentar.',409);
+    const after=await read();const verified=column===0||sellerMatches(after,sellerId).some(match=>match.index===index);
+    if(!verified||await rawCell(c,index,column)!==value)throw fail('Google recibió el cambio, pero el dato volvió a cambiar. Revisá BaseApp antes de reintentar.',409);
     confirmed=true;return send(200,{saved:true});
    }finally{if(!writing||confirmed){if(!await lock('release',owner))throw fail('El dato se guardó, pero no se pudo cerrar la protección. Revisá antes de reintentar.',503);}}
   }

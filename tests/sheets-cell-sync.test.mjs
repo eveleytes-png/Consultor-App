@@ -20,6 +20,11 @@ assert.equal((await call(edit(0,'','mail@example.com'),cookie)).code,400);
 locked=true;assert.equal((await call(edit(2,'blocked'),cookie)).code,409);locked=false;
 const snap=await call({operation:'snapshot'},cookie);assert.deepEqual(Object.keys(snap.data),['portfolio','stock','links']);assert.equal(snap.data.portfolio[1][1],'new');
 assert.equal((await call(edit(1,'anonymous'))).code,401);
+rows.push(['without-id@example.com',...Array(15).fill('')]);
+const fallbackId='sheet-mail:without-id@example.com';
+assert.equal((await call({operation:'sellerCell',sellerId:fallbackId,column:1},cookie)).code,200);
+assert.equal((await call({...edit(1,'New name'),sellerId:fallbackId},cookie)).code,200);
+assert.equal(rows.at(-1)[1],'New name');
 // Match by stable ID even after a Sheet row insertion; never use cached row index.
 rows.splice(1,0,['other@example.com',...Array(14).fill(''),'456']);
 assert.equal((await call(edit(2,'moved'),cookie)).code,200);assert.equal(writes.at(-1).requests[0].updateCells.range.startRowIndex,2);
