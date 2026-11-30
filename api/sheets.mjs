@@ -127,9 +127,9 @@ return async(req,res)=>{
    if(Object.keys(body).some(k=>!['operation','sellerIds'].includes(k))||!Array.isArray(body.sellerIds)||body.sellerIds.length>5||body.sellerIds.some(id=>typeof id!=='string'||!id||id.length>200))throw fail('Solicitud de ubicación inválida.');
    const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0}),headers=rows[0]||[],col=addressColumn(headers),latcol=headers.findIndex(h=>/^lat(?:log|long)$/i.test(String(h).trim()));
    const results=[];
-   for(const id of body.sellerIds){const matches=rows.slice(1).filter(r=>String(r[15]??'')===id);if(matches.length!==1){results.push({sellerId:id,address:'',status:'unresolved',coordinates:null});continue;}
-    const row=matches[0],address=String(row[col]??'');
-    results.push({sellerId:id,address,...(coordinates(String(row[latcol]??''))?{status:'primary',coordinates:null}:await geocode(address))});
+   for(const id of body.sellerIds){const matches=sellerMatches(rows,id);if(matches.length!==1){results.push({sellerId:id,address:'',status:'unresolved',coordinates:null});continue;}
+    const {row}=matches[0],address=String(row[col]??''),latLong=String(row[latcol]??'').trim();
+    results.push({sellerId:id,address,...(latcol<0||latLong?{status:coordinates(latLong)?'primary':'unresolved',coordinates:null}:await geocode(address))});
    }
    return send(200,{results});
   }

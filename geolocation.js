@@ -8,7 +8,7 @@ function sellerAddress(s){
  return col<0?'':String(s.sourceValues?.[col]??'');
 }
 function sellerCoordinates(s){
- const primary=parseLatLog(s.latlog);if(primary)return primary;
+ if(String(s.latlog??'').trim())return parseLatLog(s.latlog);
  const hit=sellerGeocodes.get(String(s.id));
  return hit&&hit.address===sellerAddress(s)&&hit.until>Date.now()?hit.coordinates:null;
 }
@@ -17,7 +17,7 @@ window.resolveSellerLocations=async function(load){
  const epoch=++geolocationEpoch;
  const candidates=sellers.filter(s=>{
   const key=String(s.id),address=sellerAddress(s),hit=sellerGeocodes.get(key);
-  if(parseLatLog(s.latlog)||!address){sellerGeocodes.delete(key);return false;}
+  if(String(s.latlog??'').trim()||!address.trim()){sellerGeocodes.delete(key);return false;}
   return !hit||hit.address!==address||hit.until<=Date.now();
  });
  // Clear obsolete coordinates before any asynchronous request can return.
@@ -29,7 +29,7 @@ window.resolveSellerLocations=async function(load){
   if(epoch!==geolocationEpoch)return;
   for(const s of batch){
    const current=sellers.find(row=>String(row.id)===String(s.id)),address=addresses.get(String(s.id));
-   if(!current||parseLatLog(current.latlog)||sellerAddress(current)!==address)continue;
+   if(!current||String(current.latlog??'').trim()||sellerAddress(current)!==address)continue;
    const r=results.find(r=>String(r.sellerId)===String(s.id)&&r.address===address);
    const coords=r?.status==='resolved'&&Array.isArray(r.coordinates)?parseLatLog(r.coordinates.join(',')):null;
    sellerGeocodes.set(String(s.id),{address,coordinates:coords,until:Date.now()+(r&&r.status!=='unavailable'?86400000:60000)});
