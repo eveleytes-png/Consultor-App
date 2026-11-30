@@ -22,7 +22,7 @@ function alternateSource(env){
  }catch{return false;}
 }
 const loginRequired=env=>env.CONSULTOR_REQUIRE_LOGIN==='true'||!!env.CONSULTOR_SHEET_SOURCE;
-const sellerWritesAllowed=env=>!env.CONSULTOR_SHEET_SOURCE&&env.GOOGLE_SELLER_WRITES_ENABLED!=='false';
+const sellerWritesAllowed=env=>env.GOOGLE_SELLER_WRITES_ENABLED!=='false';
 function configured(c,requireLogin=false){return c.source!==false&&!!(c.email&&c.key&&c.allowed.length&&(!requireLogin||c.secret?.length>=32));}
 function session(cookie,c){try{const raw=(cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(!raw)return null;const parts=raw.split('.');if(parts.length!==2)return null;const signature=createHmac('sha256',c.secret).update(parts[0]).digest(),supplied=Buffer.from(parts[1],'base64url');if(signature.length!==supplied.length||!timingSafeEqual(signature,supplied))return null;const value=JSON.parse(Buffer.from(parts[0],'base64url'));return value.exp>Date.now()/1000&&c.allowed.includes(value.email)?value:null;}catch{return null;}}
 function cookieFor(email,c){const payload=b64(JSON.stringify({email,exp:Math.floor(Date.now()/1000)+7*86400}));return `${COOKIE}=${payload}.${createHmac('sha256',c.secret).update(payload).digest('base64url')}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800`;}
@@ -71,7 +71,7 @@ async function defaultGoogle(c,path,body,mode){
  const {JWT}=await import('google-auth-library');
  const key=c.email+':'+mode+':'+Boolean(c.source);
  let auth=googleClients.get(key);
- if(!auth){auth=new JWT({email:c.email,key:c.key,scopes:[c.source?'https://www.googleapis.com/auth/spreadsheets.readonly':'https://www.googleapis.com/auth/spreadsheets']});googleClients.set(key,auth);}
+ if(!auth){auth=new JWT({email:c.email,key:c.key,scopes:[c.source&&mode!=='write'?'https://www.googleapis.com/auth/spreadsheets.readonly':'https://www.googleapis.com/auth/spreadsheets']});googleClients.set(key,auth);}
  const request=async(route,data)=>(await auth.request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+(c.source?.fileId||FILE)+route,method:data?'POST':'GET',data,timeout:15000})).data;
  if(c.source&&path==='/values:batchGetByDataFilter')return readOnlyValues(c.source.tabs,body,request);
  return request(path,body);
@@ -139,6 +139,10 @@ return async(req,res)=>{
    if(!sellerWritesAllowed(env))throw fail('La edición de Base Consultor App está deshabilitada.',503);
    const {sellerId,column,value,expected,header}=body;
    if(Object.keys(body).some(k=>!['operation','sellerId','column','value','expected','header','formulaApproval'].includes(k))||typeof sellerId!=='string'||!sellerId||sellerId.length>200||!Number.isInteger(column)||column<0||column>14||typeof value!=='string'||value.length>10000||typeof expected!=='string'||typeof header!=='string')throw fail('Solo se editan celdas de A a O.');
+   if(c.source){
+    const meta=await googleRequest(c,META,undefined,'read');
+    if(meta.spreadsheetId!==c.source.fileId||!meta.sheets?.some(tab=>tab.properties?.sheetId===c.source.portfolioId&&tab.properties?.title==='Base Consultor App'))throw fail('No se pudo verificar la pestaña de destino.',409);
+   }
    const owner=randomUUID();if(!await lock('acquire',owner))throw fail('Otro guardado está en curso o pendiente de confirmar. Actualizá antes de reintentar.',409);
    let writing=false,confirmed=false;
    try{

@@ -190,7 +190,7 @@ window.prepareSellerChanges=async function(changes){
  return prepared;
 };
 window.saveConsultorExtra=async function(change){
- if(!mayReadAuxiliary()||!ready)throw Error('Ingresá y esperá a que termine la carga antes de guardar.');if(busy||cloudReading)throw Error('Hay una actualización en curso. Intentá nuevamente.');
+ if(!ready||(!mayReadAuxiliary()&&!(googleSource&&change.kind==='sellerField')))throw Error('Ingresá y esperá a que termine la carga antes de guardar.');if(busy||cloudReading)throw Error('Hay una actualización en curso. Intentá nuevamente.');
  if(googleSource&&change.kind==='sellerField'){
   if(!serverMode||!googleReady)throw Error('Ingresá con Google desde el perfil para guardar en la planilla compartida.');
   if(!serverIdentity?.sellerWritesEnabled)throw Error('El guardado en BaseApp todavía está pendiente de verificar. Podés consultar la cartera.');
