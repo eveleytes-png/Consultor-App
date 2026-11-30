@@ -11,20 +11,31 @@ const googleClients=new Map();
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const b64=value=>Buffer.from(value).toString('base64url');
 export function sellerCellValue(column,value){return column>=7&&value.startsWith('=')?{formulaValue:value}:{stringValue:value};}
-function config(env){return {email:env.GOOGLE_SERVICE_ACCOUNT_EMAIL,key:env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.replace(/\\n/g,'\n'),secret:env.AUTH_SECRET,client:env.AUTH_GOOGLE_ID||CLIENT,origin:env.APP_ORIGIN||'https://consultor-app.vercel.app',allowed:(env.AUTH_ALLOWED_EMAILS||'eveleytes@gmail.com').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean)};}
-const loginRequired=env=>env.CONSULTOR_REQUIRE_LOGIN==='true';
-const sellerWritesAllowed=env=>env.GOOGLE_SELLER_WRITES_ENABLED!=='false';
-function configured(c,requireLogin=false){return !!(c.email&&c.key&&c.allowed.length&&(!requireLogin||c.secret?.length>=32));}
+function config(env){return {source:alternateSource(env),email:env.GOOGLE_SERVICE_ACCOUNT_EMAIL,key:env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.replace(/\\n/g,'\n'),secret:env.AUTH_SECRET,client:env.AUTH_GOOGLE_ID||CLIENT,origin:env.APP_ORIGIN||'https://consultor-app.vercel.app',allowed:(env.AUTH_ALLOWED_EMAILS||'eveleytes@gmail.com').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean)};}
+function alternateSource(env){
+ if(!env.CONSULTOR_SHEET_SOURCE)return null;
+ try{
+  const {fileId,portfolioId,stockId,linksId}=JSON.parse(env.CONSULTOR_SHEET_SOURCE);
+  const ids=[portfolioId,stockId,linksId];
+  if(!/^[\w-]+$/.test(fileId||'')||fileId===FILE||ids.some(id=>!Number.isInteger(id)||id<0)||new Set(ids).size!==3)return false;
+  return {fileId,portfolioId,stockId,linksId,tabs:{[portfolioId]:'Base Consultor App',[stockId]:'Points_ConsultoresApp',[linksId]:'Links_ConsultoresApp'}};
+ }catch{return false;}
+}
+const loginRequired=env=>env.CONSULTOR_REQUIRE_LOGIN==='true'||!!env.CONSULTOR_SHEET_SOURCE;
+const sellerWritesAllowed=env=>!env.CONSULTOR_SHEET_SOURCE&&env.GOOGLE_SELLER_WRITES_ENABLED!=='false';
+function configured(c,requireLogin=false){return c.source!==false&&!!(c.email&&c.key&&c.allowed.length&&(!requireLogin||c.secret?.length>=32));}
 function session(cookie,c){try{const raw=(cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(!raw)return null;const parts=raw.split('.');if(parts.length!==2)return null;const signature=createHmac('sha256',c.secret).update(parts[0]).digest(),supplied=Buffer.from(parts[1],'base64url');if(signature.length!==supplied.length||!timingSafeEqual(signature,supplied))return null;const value=JSON.parse(Buffer.from(parts[0],'base64url'));return value.exp>Date.now()/1000&&c.allowed.includes(value.email)?value:null;}catch{return null;}}
 function cookieFor(email,c){const payload=b64(JSON.stringify({email,exp:Math.floor(Date.now()/1000)+7*86400}));return `${COOKIE}=${payload}.${createHmac('sha256',c.secret).update(payload).digest('base64url')}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800`;}
-function authorizeOperation(path,body){
+function authorizeOperation(path,body,source){
+ const tabs=source?.tabs||TABS;
  if(path===META){if(body!==undefined&&body!==null)throw fail('Metadatos inválidos.');return 'read';}
  if(path==='/values:batchGetByDataFilter'){
   if(body?.majorDimension!=='ROWS'||body?.valueRenderOption!=='FORMATTED_VALUE'||Object.keys(body).some(k=>!['dataFilters','majorDimension','valueRenderOption'].includes(k))||!Array.isArray(body.dataFilters)||body.dataFilters.length!==1)throw fail('Lectura no permitida.');
   const filter=body.dataFilters[0],r=filter.gridRange;
-  if(Object.keys(filter).length!==1||!r||!Object.hasOwn(TABS,r.sheetId)||!Number.isInteger(r.sheetId)||r.startRowIndex!==0||Object.keys(r).some(k=>!['sheetId','startRowIndex','endRowIndex'].includes(k))||(r.endRowIndex!==undefined&&r.endRowIndex!==1))throw fail('Pestaña o intervalo no permitido.');
+  if(Object.keys(filter).length!==1||!r||!Object.hasOwn(tabs,r.sheetId)||!Number.isInteger(r.sheetId)||r.startRowIndex!==0||Object.keys(r).some(k=>!['sheetId','startRowIndex','endRowIndex'].includes(k))||(r.endRowIndex!==undefined&&r.endRowIndex!==1))throw fail('Pestaña o intervalo no permitido.');
   return 'read';
  }
+ if(source)throw fail('La planilla está en modo de consulta.',403);
  if(path!==':batchUpdate'||!Array.isArray(body?.requests)||!body.requests.length||body.requests.length>10000)throw fail('Operación no permitida.');
  for(const request of body.requests){
   if(Object.keys(request).length!==1)throw fail('Operación no permitida.');
@@ -39,10 +50,10 @@ function authorizeOperation(path,body){
  return 'write';
 }
 async function defaultIdentity(credential,client){const {OAuth2Client}=await import('google-auth-library');const ticket=await new OAuth2Client(client).verifyIdToken({idToken:credential,audience:client});return ticket.getPayload();}
-async function defaultGoogle(c,path,body,mode){const {JWT}=await import('google-auth-library');const key=c.email+':'+mode;let auth=googleClients.get(key);if(!auth){auth=new JWT({email:c.email,key:c.key,scopes:['https://www.googleapis.com/auth/spreadsheets']});googleClients.set(key,auth);}const result=await auth.request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+FILE+path,method:body?'POST':'GET',data:body,timeout:15000});return result.data;}
+async function defaultGoogle(c,path,body,mode){const {JWT}=await import('google-auth-library');const key=c.email+':'+mode;let auth=googleClients.get(key);if(!auth){auth=new JWT({email:c.email,key:c.key,scopes:[c.source?'https://www.googleapis.com/auth/spreadsheets.readonly':'https://www.googleapis.com/auth/spreadsheets']});googleClients.set(key,auth);}const result=await auth.request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+(c.source?.fileId||FILE)+path,method:body?'POST':'GET',data:body,timeout:15000});return result.data;}
 export function createHandler({env=process.env,verifyIdentity=defaultIdentity,googleRequest=defaultGoogle,lock=sheetLock,geocode=createGeocoder({env})}={}){let snapshot=null,snapshotAt=0,snapshotPending=null,generation=0;
 const readValues=async(c,range,render='FORMATTED_VALUE')=>{const data=await googleRequest(c,'/values:batchGetByDataFilter',{dataFilters:[{gridRange:range}],majorDimension:'ROWS',valueRenderOption:render},'read');return data.valueRanges?.[0]?.valueRange?.values||[];};
-const rawCell=async(c,row,column)=>String((await readValues(c,{sheetId:192864634,startRowIndex:row,endRowIndex:row+1,startColumnIndex:column,endColumnIndex:column+1},'FORMULA'))[0]?.[0]??'');
+const rawCell=async(c,row,column)=>String((await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:row,endRowIndex:row+1,startColumnIndex:column,endColumnIndex:column+1},'FORMULA'))[0]?.[0]??'');
 const cellDetails=async(c,row,column)=>{
  const path='?ranges='+encodeURIComponent("'Base Consultor App'!"+String.fromCharCode(65+column)+(row+1))+'&includeGridData=true&fields=sheets(data(rowData(values(userEnteredValue))))';
  const data=await googleRequest(c,path,null,'read');
@@ -55,8 +66,9 @@ const checkProof=(c,token,payload)=>{try{const [data,signature]=String(token||''
 return async(req,res)=>{
  res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
  const send=(status,value)=>res.status(status).json(value),c=config(env);
+ const tabs=c.source?.tabs||TABS;
  try{
-  if(req.method==='GET'){const required=loginRequired(env),ready=configured(c,required),authenticated=ready&&!!session(req.headers.cookie,c);return send(200,{configured:ready,authenticated,loginRequired:required,connectionReady:ready&&!required,privateStateEnabled:!!(env.SUPABASE_URL&&env.SUPABASE_SERVICE_ROLE_KEY),clientId:c.client,sellerWritesEnabled:authenticated&&sellerWritesAllowed(env)});}
+  if(req.method==='GET'){const required=loginRequired(env),ready=configured(c,required),authenticated=ready&&!!session(req.headers.cookie,c);return send(200,{configured:ready,authenticated,loginRequired:required,connectionReady:ready&&!required,privateStateEnabled:!!(env.SUPABASE_URL&&env.SUPABASE_SERVICE_ROLE_KEY),clientId:c.client,sellerWritesEnabled:authenticated&&sellerWritesAllowed(env),readOnlySource:!!c.source});}
   if(req.method!=='POST'){res.setHeader('Allow','GET, POST');return send(405,{error:'Método no permitido.'});}
   if(!configured(c,loginRequired(env)))return send(503,{error:'Falta configurar la conexión compartida en Vercel.'});
   if(req.headers.origin!==c.origin)throw fail('Origen no autorizado.',403);
@@ -72,7 +84,7 @@ return async(req,res)=>{
   if(body.operation==='logout'){res.setHeader('Set-Cookie',`${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);return send(200,{authenticated:false});}
   if(body.operation==='geolocateSellers'){
    if(Object.keys(body).some(k=>!['operation','sellerIds'].includes(k))||!Array.isArray(body.sellerIds)||body.sellerIds.length>5||body.sellerIds.some(id=>typeof id!=='string'||!id||id.length>200))throw fail('Solicitud de ubicación inválida.');
-   const rows=await readValues(c,{sheetId:192864634,startRowIndex:0}),headers=rows[0]||[],col=addressColumn(headers),latcol=headers.findIndex(h=>/^lat(?:log|long)$/i.test(String(h).trim()));
+   const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0}),headers=rows[0]||[],col=addressColumn(headers),latcol=headers.findIndex(h=>/^lat(?:log|long)$/i.test(String(h).trim()));
    const results=[];
    for(const id of body.sellerIds){const matches=rows.slice(1).filter(r=>String(r[15]??'')===id);if(matches.length!==1){results.push({sellerId:id,address:'',status:'unresolved',coordinates:null});continue;}
     const row=matches[0],address=String(row[col]??'');
@@ -83,7 +95,7 @@ return async(req,res)=>{
   if(body.operation==='formulaConsent'){
    const {sellerId,column,expected,value,header,step,token}=body;
    if(Object.keys(body).some(k=>!['operation','sellerId','column','expected','value','header','step','token'].includes(k))||typeof sellerId!=='string'||!sellerId||sellerId.length>200||!Number.isInteger(column)||column<0||column>14||typeof expected!=='string'||typeof value!=='string'||value.length>10000||typeof header!=='string'||![1,2].includes(step))throw fail('Confirmación inválida.');
-   const rows=await readValues(c,{sheetId:192864634,startRowIndex:0}),matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[15]??'')===sellerId);
+   const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0}),matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[15]??'')===sellerId);
    if(matches.length!==1||rows[0]?.[column]!==header)throw fail('Cambió el comercio o el campo. Actualizá antes de guardar.',409);
    const cell=await cellDetails(c,matches[0].index,column);if(!cell.hasFormula||cell.value!==expected)throw fail('La fórmula cambió. Cerrá la edición y revisá el dato.',409);
    const binding={sellerId,column,expected,value,header};
@@ -93,7 +105,7 @@ return async(req,res)=>{
   if(body.operation==='sellerCell'){
 
    if(Object.keys(body).some(k=>!['operation','sellerId','column'].includes(k))||typeof body.sellerId!=='string'||!body.sellerId||body.sellerId.length>200||!Number.isInteger(body.column)||body.column<0||body.column>14)throw fail('Solo se editan celdas de A a O.');
-   const rows=await readValues(c,{sheetId:192864634,startRowIndex:0});const matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[15]??'')===body.sellerId);
+   const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0});const matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[15]??'')===body.sellerId);
    if(matches.length!==1)throw fail('No se encuentra un comercio único con ese ID.',409);
    return send(200,{...await cellDetails(c,matches[0].index,body.column),header:String(rows[0]?.[body.column]??'')});
   }
@@ -105,7 +117,7 @@ return async(req,res)=>{
    const owner=randomUUID();if(!await lock('acquire',owner))throw fail('Otro guardado está en curso o pendiente de confirmar. Actualizá antes de reintentar.',409);
    let writing=false,confirmed=false;
    try{
-    const read=()=>readValues(c,{sheetId:192864634,startRowIndex:0});
+    const read=()=>readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0});
     const rows=await read();const idColumn=rows[0]?.findIndex(h=>String(h).trim().toLowerCase()==='cust_id comercio');
     if(idColumn!==15||String(rows[0]?.[column]??'')!==header)throw fail('Cambió la estructura de BaseApp. Actualizá antes de guardar.',409);
     const matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[idColumn]??'')===sellerId);
@@ -116,7 +128,7 @@ return async(req,res)=>{
     if(original.hasFormula&&!checkProof(c,body.formulaApproval,{sellerId,column,expected,value,header,step:2}))throw fail('El campo contiene una fórmula. Se requieren ambas confirmaciones antes de reemplazarla o eliminarla.',409);
     if(!await lock('mark',owner))throw fail('Venció la protección del guardado. No se modificó la planilla.',409);writing=true;
     generation++;snapshot=null;snapshotAt=0;snapshotPending=null;
-    try{await googleRequest(c,':batchUpdate',{requests:[{updateCells:{range:{sheetId:192864634,startRowIndex:index,endRowIndex:index+1,startColumnIndex:column,endColumnIndex:column+1},rows:[{values:[{userEnteredValue:sellerCellValue(column,value)}]}],fields:'userEnteredValue'}}]},'write');}
+    try{await googleRequest(c,':batchUpdate',{requests:[{updateCells:{range:{sheetId:c.source?.portfolioId??192864634,startRowIndex:index,endRowIndex:index+1,startColumnIndex:column,endColumnIndex:column+1},rows:[{values:[{userEnteredValue:sellerCellValue(column,value)}]}],fields:'userEnteredValue'}}]},'write');}
     catch(error){if([400,401,403,404].includes(error.response?.status))confirmed=true;throw fail('No se pudo confirmar el guardado en Google. Revisá BaseApp antes de volver a guardar.',502);}
     const after=await read();if((column!==0&&String(after[index]?.[15]??'')!==sellerId)||await rawCell(c,index,column)!==value)throw fail('Google recibió el cambio, pero el dato volvió a cambiar. Revisá BaseApp antes de reintentar.',409);
     confirmed=true;return send(200,{saved:true});
@@ -125,16 +137,17 @@ return async(req,res)=>{
   if(body.operation==='snapshot'){
    if(Object.keys(body).some(k=>!['operation','fresh'].includes(k))||(body.fresh!==undefined&&typeof body.fresh!=='boolean'))throw fail('Solicitud inválida.');
    if(!body.fresh&&snapshot&&Date.now()-snapshotAt<4000)return send(200,snapshot);
-   if(body.fresh||!snapshotPending){const version=generation;const pending=googleRequest(c,'/values:batchGetByDataFilter',{dataFilters:Object.keys(TABS).map(id=>({gridRange:{sheetId:Number(id),startRowIndex:0}})),majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'},'read').then(data=>{
-    const result={};for(const [id,key] of [[192864634,'portfolio'],[500157585,'stock'],[1266882678,'links']]){const range=data.valueRanges?.find(r=>r.dataFilters?.some(f=>f.gridRange&&(f.gridRange.sheetId??0)===id));if(!range)throw fail('Google no devolvió todas las pestañas configuradas.',502);result[key]=range.valueRange?.values||[];}
+   if(body.fresh||!snapshotPending){const version=generation;const pending=googleRequest(c,'/values:batchGetByDataFilter',{dataFilters:Object.keys(tabs).map(id=>({gridRange:{sheetId:Number(id),startRowIndex:0}})),majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'},'read').then(data=>{
+    const result={};for(const [id,key] of [[c.source?.portfolioId??192864634,'portfolio'],[c.source?.stockId??500157585,'stock'],[c.source?.linksId??1266882678,'links']]){const range=data.valueRanges?.find(r=>r.dataFilters?.some(f=>f.gridRange&&(f.gridRange.sheetId??0)===id));if(!range)throw fail('Google no devolvió todas las pestañas configuradas.',502);result[key]=range.valueRange?.values||[];}
     if(version===generation){snapshot=result;snapshotAt=Date.now();}return result;
    });snapshotPending=pending;pending.finally(()=>{if(snapshotPending===pending)snapshotPending=null;}).catch(()=>{});}
    return send(200,await snapshotPending);
   }
-  const mode=authorizeOperation(body.path,body.body);
+  const mode=authorizeOperation(body.path,body.body,c.source);
   if(mode==='write'){generation++;snapshot=null;snapshotAt=0;snapshotPending=null;}
   let data;try{data=await googleRequest(c,body.path,body.body,mode);}catch(error){const status=error.response?.status;throw fail(status===403?'La cuenta de servicio no tiene acceso a la planilla. Revisá Compartir.':status===404?'No se encuentra la planilla configurada.':'Google no pudo completar la operación. Actualizá antes de reintentar.',502);}
-  if(body.path===META){data={...data,sheets:(data.sheets||[]).filter(s=>Object.hasOwn(TABS,s.properties?.sheetId))};for(const [id,title] of Object.entries(TABS))if(!data.sheets.some(s=>s.properties.sheetId===Number(id)&&s.properties.title===title))throw fail('Cambió el nombre o ID de una pestaña configurada.',409);}
+  if(body.path===META&&c.source&&data.spreadsheetId!==c.source.fileId)throw fail('No se pudo verificar la planilla nueva.',502);
+  if(body.path===META){data={...data,sheets:(data.sheets||[]).filter(s=>Object.hasOwn(tabs,s.properties?.sheetId))};for(const [id,title] of Object.entries(tabs))if(!data.sheets.some(s=>s.properties.sheetId===Number(id)&&s.properties.title===title))throw fail('Cambió el nombre o ID de una pestaña configurada.',409);}
   return send(200,data);
  }catch(error){return send(error.status||400,{error:error.status?error.message:'Solicitud inválida.'});}
 };}

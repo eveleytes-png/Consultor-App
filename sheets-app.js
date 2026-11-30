@@ -10,7 +10,7 @@ let serverMode=false,serverIdentity=null;
 function serverConnected(){return !!(serverIdentity?.authenticated||(serverIdentity?.loginRequired===false&&serverIdentity?.connectionReady===true));}
 let initialNotificationShortcut=true;
 let accessEpoch=0;
-function mayReadAuxiliary(){return !googleSource||googleReady||!!(serverMode&&serverConnected());}
+function mayReadAuxiliary(){if(serverIdentity?.readOnlySource)return false;return !googleSource||googleReady||!!(serverMode&&serverConnected());}
 function clearSessionMemory(){accessEpoch++;window.clearSellerGeocodes?.();gateway?.stop();gateway=null;baseline=null;cloudState=null;googleReady=false;ready=false;token='';expires=0;clearData();window.restoreConsultorSettings?.({});window.setPortfolioHeaders?.([]);window.clearDeviceLocation?.();for(const d of document.querySelectorAll('dialog[open]'))d.close();document.querySelectorAll('.toast,.load-success').forEach(n=>n.remove());}
 const cloud=shared?new SupabaseStore(window.CONSULTOR_SUPABASE):null;
 let cloudError='',cloudReading=false;
@@ -134,12 +134,18 @@ async function connectServer(){
  if(busy||sheetReading||cloudReading){setTimeout(()=>connectServer().catch(e=>{startupPending=false;googleError=errorText(e);render();}),300);return;}
  sheetReading=true;
  try{
-  const target=window.CONSULTOR_IMPORT_TARGET;
-  gateway?.stop();gateway=new SheetsGateway({server:true,fileId:target.fileId,portfolioId:target.portfolioId});
-  const meta=await gateway.metadata();const headers=(await gateway.read(target.fileId,target.portfolioId,true))[0]||[],mapping=mappedServerHeaders(headers);
+  gateway?.stop();gateway=new SheetsGateway({server:true});
+  const meta=await gateway.metadata();
+  const target=status.readOnlySource?{
+   fileId:meta.spreadsheetId,portfolioId:meta.sheets?.find(tab=>tab.properties?.title==='Base Consultor App')?.properties?.sheetId,
+   portfolioTitle:'Base Consultor App',stockTitle:'Points_ConsultoresApp',linksTitle:'Links_ConsultoresApp'
+  }:window.CONSULTOR_IMPORT_TARGET;
+  gateway.fileId=target.fileId;gateway.portfolioId=target.portfolioId;
+  const headers=(await gateway.read(target.fileId,target.portfolioId,true))[0]||[],mapping=mappedServerHeaders(headers);
   if(required.some(key=>mapping[key]<0))throw Error('Faltan columnas requeridas en BaseApp: '+required.filter(key=>mapping[key]<0).map(key=>fields[key]).join(', '));
   const stockId=await gateway.selectExisting('stock',target.stockTitle),linksId=await gateway.selectExisting('links',target.linksTitle);
   binding={...target,title:meta.properties.title,stockId,linksId,mapping,headers};
+  if(status.readOnlySource){clearData();cloudState=null;}
   hydrate(await readBoth());if(initialNotificationShortcut){window.applyPortfolioShortcut?.(new URL(location.href).searchParams.get('cartera'));initialNotificationShortcut=false;}startupPending=false;googleError='';ready=true;if(shared)await refreshCloud(true);startSync();render();
  }catch(e){startupPending=false;googleReady=false;googleError=errorText(e);render();}finally{sheetReading=false;}
 }

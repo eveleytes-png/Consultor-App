@@ -9,11 +9,16 @@ export function createNotificationHandler({env=process.env,service=new Notificat
    if(req.query?.hook==='telegram')return res.status(410).json({error:'Las notificaciones por Telegram están desactivadas.'});
    if(req.query?.run==='daily'){
     if(req.method!=='POST'||!safeEqual(req.headers.authorization,'Bearer '+(env.NOTIFICATION_CRON_SECRET||''))||!env.NOTIFICATION_CRON_SECRET)return res.status(403).json({error:'Acceso denegado.'});
+    if(env.CONSULTOR_SHEET_SOURCE)return res.status(200).json({skipped:true});
     singleConsultant(env);
     try{return res.status(200).json(await service.run(b?.scheduleVersion));}
     catch(e){await service.store.update(singleConsultant(env),s=>{s.lastError='No se pudo generar el resumen. Revisá la fuente, agenda y configuración del servidor.';});throw e;}
    }
    const owner=requireConsultant(req,env);
+   if(env.CONSULTOR_SHEET_SOURCE){
+    if(req.method==='GET')return res.status(200).json({canReview:false,writesEnabled:false,changes:[],lastError:'La planilla nueva está en modo de consulta.'});
+    return res.status(409).json({error:'La conciliación y los correos están pausados para la planilla de consulta.'});
+   }
    const privateSession=readSession(req.headers.cookie,serverConfig(env))?.email===owner;
    if(req.method==='GET')return res.status(200).json(await service.status(owner,privateSession));
    if(req.method!=='POST')return res.status(405).json({error:'Método no permitido.'});
