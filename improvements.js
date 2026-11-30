@@ -21,6 +21,7 @@ window.enableColumnDrag=(body,chosen,paint)=>{
   const handle=document.createElement('button');handle.type='button';handle.className='column-drag icon-action';handle.textContent='⠿';handle.setAttribute('aria-label','Arrastrar columna');row.prepend(handle);row.classList.add('is-sortable');
   row.onpointerdown=e=>{
    if(e.button!==0||e.target.closest('input')||e.target.closest('button')!==handle&&e.target.closest('button'))return;
+   if(e.pointerType==='touch'&&!handle.contains(e.target))return;
    const initial=[...chosen],x=e.clientX,y=e.clientY;let ghost=null,frame=0,lastY=y,timer,ended=false;
    function finish(cancel=false){if(ended)return;ended=true;window.removeEventListener('pointermove',move,true);window.removeEventListener('pointerup',up,true);window.removeEventListener('pointercancel',cancelPointer,true);clearTimeout(timer);cancelAnimationFrame(frame);if(ghost&&!cancel)reorder();ghost?.remove();row.classList.remove('is-dragging');if(cancel)chosen.splice(0,chosen.length,...initial);row.onpointermove=row.onpointerup=row.onpointercancel=null;if(ghost)paint();}
    function reorder(){const target=[...list.querySelectorAll('.is-sortable')].filter(r=>r!==row).find(r=>lastY<r.getBoundingClientRect().top+r.getBoundingClientRect().height/2);if(target)list.insertBefore(row,target);else{const last=list.querySelector('.column-choice:not(.is-sortable)');list.insertBefore(row,last||null);}const order=[...list.querySelectorAll('.is-sortable')].map(r=>r.querySelector('[data-column]').dataset.column);chosen.splice(0,chosen.length,...order);}
