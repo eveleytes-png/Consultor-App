@@ -145,7 +145,19 @@ return async(req,res)=>{
   }
   const mode=authorizeOperation(body.path,body.body,c.source);
   if(mode==='write'){generation++;snapshot=null;snapshotAt=0;snapshotPending=null;}
-  let data;try{data=await googleRequest(c,body.path,body.body,mode);}catch(error){const status=error.response?.status;throw fail(status===403?'La cuenta de servicio no tiene acceso a la planilla. Revisá Compartir.':status===404?'No se encuentra la planilla configurada.':'Google no pudo completar la operación. Actualizá antes de reintentar.',502);}
+  let data;try{data=await googleRequest(c,body.path,body.body,mode);}catch(error){
+   const status=error.response?.status;
+   if(c.source&&body.path===META){
+    const googleError=error.response?.data?.error;
+    const reasons=[...(Array.isArray(googleError?.details)?googleError.details:[]),...(Array.isArray(googleError?.errors)?googleError.errors:[])].map(item=>item?.reason);
+    const reason=['ACCESS_TOKEN_SCOPE_INSUFFICIENT','SERVICE_DISABLED','API_DISABLED','insufficientPermissions','forbidden','accessNotConfigured','rateLimitExceeded','userRateLimitExceeded'].find(value=>reasons.includes(value))||'SIN_DETALLE';
+    const expectedAccount='consultor-app-sheets@starlit-ship-510221-e7.iam.gserviceaccount.com';
+    const account=c.email.trim().toLowerCase()===expectedAccount?'coincide':'no coincide';
+    const code=[400,401,403,404,429,500,502,503].includes(status)?status:'sin respuesta';
+    throw fail(`Google rechazó la lectura (${code}, ${reason}). La cuenta configurada ${account} con la cuenta compartida.`,502);
+   }
+   throw fail(status===403?'La cuenta de servicio no tiene acceso a la planilla. Revisá Compartir.':status===404?'No se encuentra la planilla configurada.':'Google no pudo completar la operación. Actualizá antes de reintentar.',502);
+  }
   if(body.path===META&&c.source&&data.spreadsheetId!==c.source.fileId)throw fail('No se pudo verificar la planilla nueva.',502);
   if(body.path===META){data={...data,sheets:(data.sheets||[]).filter(s=>Object.hasOwn(tabs,s.properties?.sheetId))};for(const [id,title] of Object.entries(tabs))if(!data.sheets.some(s=>s.properties.sheetId===Number(id)&&s.properties.title===title))throw fail('Cambió el nombre o ID de una pestaña configurada.',409);}
   return send(200,data);
