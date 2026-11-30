@@ -50,7 +50,32 @@ function authorizeOperation(path,body,source){
  return 'write';
 }
 async function defaultIdentity(credential,client){const {OAuth2Client}=await import('google-auth-library');const ticket=await new OAuth2Client(client).verifyIdToken({idToken:credential,audience:client});return ticket.getPayload();}
-async function defaultGoogle(c,path,body,mode){const {JWT}=await import('google-auth-library');const key=c.email+':'+mode;let auth=googleClients.get(key);if(!auth){auth=new JWT({email:c.email,key:c.key,scopes:[c.source?'https://www.googleapis.com/auth/spreadsheets.readonly':'https://www.googleapis.com/auth/spreadsheets']});googleClients.set(key,auth);}const result=await auth.request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+(c.source?.fileId||FILE)+path,method:body?'POST':'GET',data:body,timeout:15000});return result.data;}
+export async function readOnlyValues(tabs,body,request){
+ const params=new URLSearchParams({majorDimension:body.majorDimension,valueRenderOption:body.valueRenderOption});
+ for(const {gridRange:r} of body.dataFilters){
+  if(!Object.hasOwn(tabs,r.sheetId))throw fail('Pestaña no permitida.');
+  const title="'"+tabs[r.sheetId].replaceAll("'","''")+"'";
+  let range=title;
+  if(r.startColumnIndex!==undefined){
+   let column='',index=r.startColumnIndex+1;
+   while(index>0){index--;column=String.fromCharCode(65+index%26)+column;index=Math.floor(index/26);}
+   range+='!'+column+(r.startRowIndex+1);
+  }else if(r.endRowIndex===1){range+='!1:1';}
+  params.append('ranges',range);
+ }
+ const result=await request('/values:batchGet?'+params);
+ if(result.valueRanges?.length!==body.dataFilters.length)throw fail('Google no devolvió todas las pestañas solicitadas.',502);
+ return {valueRanges:result.valueRanges.map((valueRange,index)=>({valueRange,dataFilters:[body.dataFilters[index]]}))};
+}
+async function defaultGoogle(c,path,body,mode){
+ const {JWT}=await import('google-auth-library');
+ const key=c.email+':'+mode+':'+Boolean(c.source);
+ let auth=googleClients.get(key);
+ if(!auth){auth=new JWT({email:c.email,key:c.key,scopes:[c.source?'https://www.googleapis.com/auth/spreadsheets.readonly':'https://www.googleapis.com/auth/spreadsheets']});googleClients.set(key,auth);}
+ const request=async(route,data)=>(await auth.request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+(c.source?.fileId||FILE)+route,method:data?'POST':'GET',data,timeout:15000})).data;
+ if(c.source&&path==='/values:batchGetByDataFilter')return readOnlyValues(c.source.tabs,body,request);
+ return request(path,body);
+}
 export function createHandler({env=process.env,verifyIdentity=defaultIdentity,googleRequest=defaultGoogle,lock=sheetLock,geocode=createGeocoder({env})}={}){let snapshot=null,snapshotAt=0,snapshotPending=null,generation=0;
 const readValues=async(c,range,render='FORMATTED_VALUE')=>{const data=await googleRequest(c,'/values:batchGetByDataFilter',{dataFilters:[{gridRange:range}],majorDimension:'ROWS',valueRenderOption:render},'read');return data.valueRanges?.[0]?.valueRange?.values||[];};
 const rawCell=async(c,row,column)=>String((await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:row,endRowIndex:row+1,startColumnIndex:column,endColumnIndex:column+1},'FORMULA'))[0]?.[0]??'');
@@ -151,10 +176,8 @@ return async(req,res)=>{
     const googleError=error.response?.data?.error;
     const reasons=[...(Array.isArray(googleError?.details)?googleError.details:[]),...(Array.isArray(googleError?.errors)?googleError.errors:[])].map(item=>item?.reason);
     const reason=['ACCESS_TOKEN_SCOPE_INSUFFICIENT','SERVICE_DISABLED','API_DISABLED','insufficientPermissions','forbidden','accessNotConfigured','rateLimitExceeded','userRateLimitExceeded'].find(value=>reasons.includes(value))||'SIN_DETALLE';
-    const expectedAccount='consultor-app-sheets@starlit-ship-510221-e7.iam.gserviceaccount.com';
-    const account=c.email.trim().toLowerCase()===expectedAccount?'coincide':'no coincide';
     const code=[400,401,403,404,429,500,502,503].includes(status)?status:'sin respuesta';
-    throw fail(`Google rechazó la lectura (${code}, ${reason}). La cuenta configurada ${account} con la cuenta compartida.`,502);
+    throw fail(`Google rechazó la lectura (${code}, ${reason}).`,502);
    }
    throw fail(status===403?'La cuenta de servicio no tiene acceso a la planilla. Revisá Compartir.':status===404?'No se encuentra la planilla configurada.':'Google no pudo completar la operación. Actualizá antes de reintentar.',502);
   }
