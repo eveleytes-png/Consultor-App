@@ -5,6 +5,9 @@ import {strictResult,createGeocoder,coordinates,addressColumn} from '../lib/geol
 const address='Ayacucho 1376, Posadas, Misiones, Argentina';
 const exact={query:{parsed:{street:'Ayacucho',housenumber:'1376',city:'Posadas',state:'Misiones'}},results:[{street:'Ayacucho',housenumber:'1376',city:'Posadas',state:'Misiones',country_code:'ar',result_type:'building',lat:-27.37,lon:-55.9,rank:{confidence:1,confidence_building_level:1,confidence_street_level:1,match_type:'full_match'}}]};
 assert.deepEqual(strictResult(exact,address),[-27.37,-55.9]);
+const noBuildingScore=structuredClone(exact);
+delete noBuildingScore.results[0].rank.confidence_building_level;
+assert.deepEqual(strictResult(noBuildingScore,address),[-27.37,-55.9]);
 for(const patch of [{result_type:'street'},{result_type:'city'},{housenumber:'1378'},{city:'Garupá'},{country_code:'py'},{lat:100},{rank:{...exact.results[0].rank,match_type:'match_by_street'}},{rank:{...exact.results[0].rank,confidence:.99}},{rank:{...exact.results[0].rank,confidence_building_level:.9}}]){
  const data=structuredClone(exact);Object.assign(data.results[0],patch);assert.equal(strictResult(data,address),null);
 }
@@ -16,7 +19,7 @@ let calls=0,clock=0;const geocode=createGeocoder({env:{GEOAPIFY_API_KEY:'server-
 await Promise.all([geocode(address),geocode(address)]);assert.equal(calls,1);await geocode(address);assert.equal(calls,1);clock=86400001;await geocode(address);assert.equal(calls,2);
 assert.equal((await createGeocoder({env:{}})(address)).status,'unavailable');
 const failing=createGeocoder({env:{GEOAPIFY_API_KEY:'x'},request:async()=>{throw Error('offline');}});assert.equal((await failing(address)).coordinates,null);
-const sellers=[{id:'1',latlog:'-28,-56',sourceValues:['',address]},{id:'2',latlog:'invalid',sourceValues:['',address]}];
+const sellers=[{id:'1',latlog:'-28,-56',sourceValues:['',address]},{id:'2',latlog:'',sourceValues:['',address]}];
 const ctx=vm.createContext({window:{},Date,Map,Set,Array,sellers,portfolioHeaders:['Mail','Dirección'],page:'inicio',document:{querySelector(){return null;}},parseLatLog:coordinates});
 vm.runInContext(fs.readFileSync('dist/geolocation.js','utf8'),ctx);
 let ids;await ctx.window.resolveSellerLocations(async list=>{ids=list;return {results:[{sellerId:'2',address,status:'resolved',coordinates:[-27.37,-55.9]}]};});assert.equal(ids.join(','),'2');
