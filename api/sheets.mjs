@@ -35,16 +35,17 @@ function authorizeOperation(path,body,source){
   if(Object.keys(filter).length!==1||!r||!Object.hasOwn(tabs,r.sheetId)||!Number.isInteger(r.sheetId)||r.startRowIndex!==0||Object.keys(r).some(k=>!['sheetId','startRowIndex','endRowIndex'].includes(k))||(r.endRowIndex!==undefined&&r.endRowIndex!==1))throw fail('Pestaña o intervalo no permitido.');
   return 'read';
  }
- if(source)throw fail('La planilla está en modo de consulta.',403);
+ const stockId=source?.stockId??500157585;
+ const linksId=source?.linksId??1266882678;
  if(path!==':batchUpdate'||!Array.isArray(body?.requests)||!body.requests.length||body.requests.length>10000)throw fail('Operación no permitida.');
  for(const request of body.requests){
   if(Object.keys(request).length!==1)throw fail('Operación no permitida.');
   if(request.updateCells){const u=request.updateCells,r=u.range;
-   if(!r||![500157585,1266882678].includes(r.sheetId)||u.fields!=='userEnteredValue'||Object.keys(u).some(k=>!['range','rows','fields'].includes(k))||Object.keys(r).some(k=>!['sheetId','startRowIndex','endRowIndex','startColumnIndex','endColumnIndex'].includes(k)))throw fail('La cartera es de solo lectura.');
-   const width=r.sheetId===500157585?9:5;
+   if(!r||![stockId,linksId].includes(r.sheetId)||u.fields!=='userEnteredValue'||Object.keys(u).some(k=>!['range','rows','fields'].includes(k))||Object.keys(r).some(k=>!['sheetId','startRowIndex','endRowIndex','startColumnIndex','endColumnIndex'].includes(k)))throw fail('La cartera es de solo lectura.');
+   const width=r.sheetId===stockId?9:5;
    if(![r.startRowIndex,r.endRowIndex,r.startColumnIndex,r.endColumnIndex].every(Number.isInteger)||r.startRowIndex<0||r.endRowIndex<=r.startRowIndex||r.endRowIndex>100000||r.startColumnIndex<0||r.endColumnIndex>width||r.endColumnIndex<=r.startColumnIndex||!Array.isArray(u.rows)||u.rows.length!==r.endRowIndex-r.startRowIndex)throw fail('Celdas no permitidas.');
    for(const row of u.rows){if(Object.keys(row).length!==1||!Array.isArray(row.values)||row.values.length!==r.endColumnIndex-r.startColumnIndex)throw fail('Formato de celdas no permitido.');for(const v of row.values)if(Object.keys(v).length!==1||!v.userEnteredValue||Object.keys(v.userEnteredValue).length!==1||typeof v.userEnteredValue.stringValue!=='string'||v.userEnteredValue.stringValue.length>50000)throw fail('Solo se guardan valores de texto.');}
-  }else if(request.updateSheetProperties){const u=request.updateSheetProperties,p=u.properties;if(u.fields!=='gridProperties.rowCount'||![500157585,1266882678].includes(p?.sheetId)||Object.keys(u).length!==2||Object.keys(p).length!==2||Object.keys(p.gridProperties||{}).length!==1||!Number.isInteger(p.gridProperties.rowCount)||p.gridProperties.rowCount<1||p.gridProperties.rowCount>100000)throw fail('Propiedades no permitidas.');}
+  }else if(request.updateSheetProperties){const u=request.updateSheetProperties,p=u.properties;if(u.fields!=='gridProperties.rowCount'||![stockId,linksId].includes(p?.sheetId)||Object.keys(u).length!==2||Object.keys(p).length!==2||Object.keys(p.gridProperties||{}).length!==1||!Number.isInteger(p.gridProperties.rowCount)||p.gridProperties.rowCount<1||p.gridProperties.rowCount>100000)throw fail('Propiedades no permitidas.');}
   else throw fail('No se crean, renombran ni eliminan pestañas.');
  }
  return 'write';
@@ -174,6 +175,11 @@ return async(req,res)=>{
   }
   const mode=authorizeOperation(body.path,body.body,c.source);
   if(mode==='write'){generation++;snapshot=null;snapshotAt=0;snapshotPending=null;}
+  if(mode==='write'&&c.source){
+   const meta=await googleRequest(c,META,undefined,'read');
+   const ids=new Set(body.body.requests.map(request=>request.updateCells?.range.sheetId??request.updateSheetProperties.properties.sheetId));
+   if(meta.spreadsheetId!==c.source.fileId||[...ids].some(id=>!meta.sheets?.some(tab=>tab.properties?.sheetId===id&&tab.properties.title===tabs[id])))throw fail('No se pudieron verificar las pestañas de destino.',409);
+  }
   let data;try{data=await googleRequest(c,body.path,body.body,mode);}catch(error){
    const status=error.response?.status;
    if(c.source&&body.path===META){

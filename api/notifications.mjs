@@ -15,11 +15,15 @@ export function createNotificationHandler({env=process.env,service=new Notificat
     catch(e){await service.store.update(singleConsultant(env),s=>{s.lastError='No se pudo generar el resumen. Revisá la fuente, agenda y configuración del servidor.';});throw e;}
    }
    const owner=requireConsultant(req,env);
-   if(env.CONSULTOR_SHEET_SOURCE){
-    if(req.method==='GET')return res.status(200).json({canReview:false,writesEnabled:false,changes:[],lastError:'La planilla nueva está en modo de consulta.'});
-    return res.status(409).json({error:'La conciliación y los correos están pausados para la planilla de consulta.'});
-   }
    const privateSession=readSession(req.headers.cookie,serverConfig(env))?.email===owner;
+   if(env.CONSULTOR_SHEET_SOURCE){
+    if(!privateSession)return res.status(401).json({error:'Ingresá con tu cuenta de Google.'});
+    const key=owner+'#portfolio#'+serverConfig(env).source.fileId;
+    if(req.method==='POST'&&b?.operation==='review')await service.reviewChanges(key);
+    else if(req.method!=='GET')return res.status(409).json({error:'El registro de altas y bajas y los correos siguen pausados.'});
+    const result=await service.status(key,true);
+    return res.status(200).json({...result,writesEnabled:false,registrationEnabled:false});
+   }
    if(req.method==='GET')return res.status(200).json(await service.status(owner,privateSession));
    if(req.method!=='POST')return res.status(405).json({error:'Método no permitido.'});
    switch(b?.operation){
