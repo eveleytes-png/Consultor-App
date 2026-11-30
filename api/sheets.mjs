@@ -88,7 +88,7 @@ async function defaultGoogle(c,path,body,mode){
  const key=c.email+':'+mode+':'+Boolean(c.source);
  let auth=googleClients.get(key);
  if(!auth){auth=new JWT({email:c.email,key:c.key,scopes:[c.source&&mode!=='write'?'https://www.googleapis.com/auth/spreadsheets.readonly':'https://www.googleapis.com/auth/spreadsheets']});googleClients.set(key,auth);}
- const request=async(route,data)=>(await auth.request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+(c.source?.fileId||FILE)+route,method:data?'POST':'GET',data,timeout:15000})).data;
+ const request=async(route,data)=>(await auth.request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+(c.source?.fileId||FILE)+route,...(data==null?{method:'GET'}:{method:'POST',data}),timeout:15000})).data;
  if(c.source&&path==='/values:batchGetByDataFilter')return readOnlyValues(c.source.tabs,body,request);
  return request(path,body);
 }
@@ -158,7 +158,7 @@ return async(req,res)=>{
    if(matches.length!==1)throw fail('No se encuentra un comercio único con ese ID.',409);
    const row=matches[0].index+1;
    const range=encodeURIComponent("'Base Consultor App'!A"+row+":O"+row);
-   const data=await googleRequest(c,'?ranges='+range+'&fields=sheets(data(rowData(values(userEnteredValue))))',null,'read');
+   const data=await googleRequest(c,'?ranges='+range+'&includeGridData=true&fields=sheets(data(rowData(values(userEnteredValue))))',undefined,'read');
    const cells=data.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values;
    if(!Array.isArray(cells))throw fail('No se pudieron leer los datos de la ficha.',502);
    return send(200,{cells:columns.map(column=>{
@@ -228,6 +228,7 @@ return async(req,res)=>{
   return send(200,data);
  }catch(error){
   if(error.response?.status===429){res.setHeader('Retry-After','60');return send(429,{error:'Google Sheets alcanzó el límite temporal de lecturas. Esperá un minuto antes de volver a intentar.'});}
+  if(Number.isInteger(error.response?.status))return send(502,{error:'Google Sheets rechazó la operación (HTTP '+error.response.status+').'});
   return send(error.status||400,{error:error.status?error.message:'Solicitud inválida.'});
  }
 };}
