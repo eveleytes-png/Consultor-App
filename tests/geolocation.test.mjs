@@ -21,6 +21,14 @@ assert.deepEqual(coordinates(' -27.3 ; -55.9 '),[-27.3,-55.9]);assert.equal(addr
 let calls=0,clock=0;const geocode=createGeocoder({env:{GEOAPIFY_API_KEY:'server-secret'},now:()=>clock,request:async url=>{calls++;assert.equal(url.hostname,'api.geoapify.com');return {ok:true,json:async()=>exact};}});
 await Promise.all([geocode(address),geocode(address)]);assert.equal(calls,1);await geocode(address);assert.equal(calls,1);clock=86400001;await geocode(address);assert.equal(calls,2);
 assert.equal((await createGeocoder({env:{}})(address)).status,'unavailable');
+const avenue=structuredClone(exact);
+avenue.query.parsed.street='Avenida Ayacucho';
+avenue.results[0].street='Av. Ayacucho';
+const geocodeAvenue=createGeocoder({env:{GEOAPIFY_API_KEY:'test'},request:async url=>{
+ assert.equal(url.searchParams.get('text'),'Avenida Ayacucho 1376, Posadas, Misiones, Argentina');
+ return {ok:true,json:async()=>avenue};
+}});
+assert.equal((await geocodeAvenue('Av. Ayacucho 1376, N3300 Posadas, Misiones, Argentina')).status,'resolved');
 const localGeocoder=createGeocoder({env:{},request:async()=>assert.fail('A full Plus Code needs no external lookup')});
 const plus=await localGeocoder('Referencia 8FVC9G8F+6W, Zúrich');
 assert.equal(plus.status,'resolved');
