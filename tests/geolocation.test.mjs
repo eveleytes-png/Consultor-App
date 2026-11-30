@@ -8,7 +8,10 @@ assert.deepEqual(strictResult(exact,address),[-27.37,-55.9]);
 const noBuildingScore=structuredClone(exact);
 delete noBuildingScore.results[0].rank.confidence_building_level;
 assert.deepEqual(strictResult(noBuildingScore,address),[-27.37,-55.9]);
-for(const patch of [{result_type:'street'},{result_type:'city'},{housenumber:'1378'},{city:'Garupá'},{country_code:'py'},{lat:100},{rank:{...exact.results[0].rank,match_type:'match_by_street'}},{rank:{...exact.results[0].rank,confidence:.99}},{rank:{...exact.results[0].rank,confidence_building_level:.9}}]){
+const streetCandidate={...exact.results[0],result_type:'street'};
+const building={...exact.results[0],rank:{...exact.results[0].rank,confidence:.93,match_type:'match_by_building'}};
+assert.deepEqual(strictResult({...exact,results:[building,streetCandidate]},'Ayacucho, 1376, Posadas, Misiones'),[-27.37,-55.9]);
+for(const patch of [{result_type:'street'},{result_type:'city'},{housenumber:'1378'},{city:'Garupá'},{country_code:'py'},{lat:100},{rank:{...exact.results[0].rank,match_type:'match_by_street'}},{rank:{...exact.results[0].rank,confidence:.8}},{rank:{...exact.results[0].rank,confidence_building_level:.8}}]){
  const data=structuredClone(exact);Object.assign(data.results[0],patch);assert.equal(strictResult(data,address),null);
 }
 assert.equal(strictResult({...exact,results:[exact.results[0],exact.results[0]]},address),null);
