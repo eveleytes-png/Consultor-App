@@ -135,6 +135,22 @@ return async(req,res)=>{
    if(matches.length!==1)throw fail('No se encuentra un comercio único con ese ID.',409);
    return send(200,{...await cellDetails(c,matches[0].index,body.column),header:String(rows[0]?.[body.column]??'')});
   }
+  if(body.operation==='sellerCells'){
+   const {sellerId,columns}=body;
+   if(typeof sellerId!=='string'||!sellerId||sellerId.length>200||!Array.isArray(columns)||!columns.length||columns.length>15||new Set(columns).size!==columns.length||columns.some(c=>!Number.isInteger(c)||c<0||c>14))throw fail('Solo se consultan celdas de A a O.');
+   const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0});
+   const matches=rows.map((row,index)=>({row,index})).filter(r=>r.index>0&&String(r.row[15]??'')===sellerId);
+   if(matches.length!==1)throw fail('No se encuentra un comercio único con ese ID.',409);
+   const row=matches[0].index+1;
+   const range=encodeURIComponent("'Base Consultor App'!A"+row+":O"+row);
+   const data=await googleRequest(c,'?ranges='+range+'&fields=sheets(data(rowData(values(userEnteredValue))))',null,'read');
+   const cells=data.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values;
+   if(!Array.isArray(cells))throw fail('No se pudieron leer los datos de la ficha.',502);
+   return send(200,{cells:columns.map(column=>{
+    const value=cells[column]?.userEnteredValue;
+    return {column,header:String(rows[0]?.[column]??''),value:String(value?.formulaValue??value?.stringValue??value?.numberValue??value?.boolValue??''),hasFormula:typeof value?.formulaValue==='string'};
+   })});
+  }
   if(body.operation==='editSeller'){
    if(!session(req.headers.cookie,c))throw fail('Ingresá con Google para editar Base Consultor App.',401);
    if(!sellerWritesAllowed(env))throw fail('La edición de Base Consultor App está deshabilitada.',503);
@@ -166,8 +182,8 @@ return async(req,res)=>{
   }
   if(body.operation==='snapshot'){
    if(Object.keys(body).some(k=>!['operation','fresh'].includes(k))||(body.fresh!==undefined&&typeof body.fresh!=='boolean'))throw fail('Solicitud inválida.');
-   if(!body.fresh&&snapshot&&Date.now()-snapshotAt<4000)return send(200,snapshot);
-   if(body.fresh||!snapshotPending){const version=generation;const pending=googleRequest(c,'/values:batchGetByDataFilter',{dataFilters:Object.keys(tabs).map(id=>({gridRange:{sheetId:Number(id),startRowIndex:0}})),majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'},'read').then(data=>{
+   if(!body.fresh&&snapshot&&Date.now()-snapshotAt<30000)return send(200,snapshot);
+   if(!snapshotPending){const version=generation;const pending=googleRequest(c,'/values:batchGetByDataFilter',{dataFilters:Object.keys(tabs).map(id=>({gridRange:{sheetId:Number(id),startRowIndex:0}})),majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'},'read').then(data=>{
     const result={};for(const [id,key] of [[c.source?.portfolioId??192864634,'portfolio'],[c.source?.stockId??500157585,'stock'],[c.source?.linksId??1266882678,'links']]){const range=data.valueRanges?.find(r=>r.dataFilters?.some(f=>f.gridRange&&(f.gridRange.sheetId??0)===id));if(!range)throw fail('Google no devolvió todas las pestañas configuradas.',502);result[key]=range.valueRange?.values||[];}
     if(version===generation){snapshot=result;snapshotAt=Date.now();}return result;
    });snapshotPending=pending;pending.finally(()=>{if(snapshotPending===pending)snapshotPending=null;}).catch(()=>{});}
@@ -194,7 +210,10 @@ return async(req,res)=>{
   if(body.path===META&&c.source&&data.spreadsheetId!==c.source.fileId)throw fail('No se pudo verificar la planilla nueva.',502);
   if(body.path===META){data={...data,sheets:(data.sheets||[]).filter(s=>Object.hasOwn(tabs,s.properties?.sheetId))};for(const [id,title] of Object.entries(tabs))if(!data.sheets.some(s=>s.properties.sheetId===Number(id)&&s.properties.title===title))throw fail('Cambió el nombre o ID de una pestaña configurada.',409);}
   return send(200,data);
- }catch(error){return send(error.status||400,{error:error.status?error.message:'Solicitud inválida.'});}
+ }catch(error){
+  if(error.response?.status===429){res.setHeader('Retry-After','60');return send(429,{error:'Google Sheets alcanzó el límite temporal de lecturas. Esperá un minuto antes de volver a intentar.'});}
+  return send(error.status||400,{error:error.status?error.message:'Solicitud inválida.'});
+ }
 };}
 // Reused by server-only APIs; never accept an owner supplied by the browser.
 export {config as serverConfig,session as readSession,defaultGoogle as googleRequest};
