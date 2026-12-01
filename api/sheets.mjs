@@ -25,6 +25,11 @@ function sellerMatches(rows,sellerId){
  return matches;
 }
 const b64=value=>Buffer.from(value).toString('base64url');
+function columnLetter(column){
+ let label='';
+ for(let index=column+1;index>0;index=Math.floor((index-1)/26))label=String.fromCharCode(65+(index-1)%26)+label;
+ return label;
+}
 export function sellerCellValue(column,value){return column>=7&&value.startsWith('=')?{formulaValue:value}:{stringValue:value};}
 function config(env){return {source:alternateSource(env),email:env.GOOGLE_SERVICE_ACCOUNT_EMAIL,key:env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.replace(/\\n/g,'\n'),secret:env.AUTH_SECRET,client:env.AUTH_GOOGLE_ID||CLIENT,origin:env.APP_ORIGIN||'https://consultor-app.vercel.app',allowed:(env.AUTH_ALLOWED_EMAILS||'eveleytes@gmail.com').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean)};}
 function alternateSource(env){
@@ -96,7 +101,7 @@ export function createHandler({env=process.env,verifyIdentity=defaultIdentity,go
 const readValues=async(c,range,render='FORMATTED_VALUE')=>{const data=await googleRequest(c,'/values:batchGetByDataFilter',{dataFilters:[{gridRange:range}],majorDimension:'ROWS',valueRenderOption:render},'read');return data.valueRanges?.[0]?.valueRange?.values||[];};
 const rawCell=async(c,row,column)=>String((await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:row,endRowIndex:row+1,startColumnIndex:column,endColumnIndex:column+1},'FORMULA'))[0]?.[0]??'');
 const cellDetails=async(c,row,column)=>{
- const path='?ranges='+encodeURIComponent("'Base Consultor App'!"+String.fromCharCode(65+column)+(row+1))+'&includeGridData=true&fields=sheets(data(rowData(values(userEnteredValue))))';
+ const path='?ranges='+encodeURIComponent("'Base Consultor App'!"+columnLetter(column)+(row+1))+'&includeGridData=true&fields=sheets(data(rowData(values(userEnteredValue))))';
  const data=await googleRequest(c,path,null,'read');
  const entered=data.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values?.[0]?.userEnteredValue;
  if(!data.sheets)throw fail('No se pudo comprobar si la celda contiene una fórmula. No se modificó la planilla.',502);
@@ -166,11 +171,16 @@ return async(req,res)=>{
     return {column,header:String(rows[0]?.[column]??''),value:String(value?.formulaValue??value?.stringValue??value?.numberValue??value?.boolValue??''),hasFormula:typeof value?.formulaValue==='string'};
    })});
   }
-  if(body.operation==='editSeller'){
+  if(body.operation==='editSeller'||body.operation==='recordSurveyVisit'){
    if(!session(req.headers.cookie,c))throw fail('Ingresá con Google para editar Base Consultor App.',401);
    if(!sellerWritesAllowed(env))throw fail('La edición de Base Consultor App está deshabilitada.',503);
-   const {sellerId,column,value,expected,header}=body;
-   if(Object.keys(body).some(k=>!['operation','sellerId','column','value','expected','header','formulaApproval'].includes(k))||typeof sellerId!=='string'||!sellerId||sellerId.length>200||!Number.isInteger(column)||column<0||column>14||typeof value!=='string'||value.length>10000||typeof expected!=='string'||typeof header!=='string')throw fail('Solo se editan celdas de A a O.');
+   const visit=body.operation==='recordSurveyVisit',{sellerId,expected,header}=body;
+   let {column,value}=body;
+   if(typeof sellerId!=='string'||!sellerId||sellerId.length>200)throw fail('Comercio inválido.');
+   if(visit){
+    if(Object.keys(body).some(k=>!['operation','sellerId','clickedAt'].includes(k))||!Number.isSafeInteger(body.clickedAt)||Math.abs(Date.now()-body.clickedAt)>300000)throw fail('La fecha de la visita no es válida.');
+    value=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(body.clickedAt);
+   }else if(Object.keys(body).some(k=>!['operation','sellerId','column','value','expected','header','formulaApproval'].includes(k))||!Number.isInteger(column)||column<0||column>14||typeof value!=='string'||value.length>10000||typeof expected!=='string'||typeof header!=='string')throw fail('Solo se editan celdas de A a O.');
    if(c.source){
     const meta=await googleRequest(c,META,undefined,'read');
     if(meta.spreadsheetId!==c.source.fileId||!meta.sheets?.some(tab=>tab.properties?.sheetId===c.source.portfolioId&&tab.properties?.title==='Base Consultor App'))throw fail('No se pudo verificar la pestaña de destino.',409);
@@ -180,13 +190,18 @@ return async(req,res)=>{
    try{
     const read=()=>readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0});
     const rows=await read();const {id:idColumn,e:emailColumn}=portfolio.mapPortfolioHeaders(rows[0]||[]);
-    if(idColumn<15||emailColumn!==0||String(rows[0]?.[column]??'')!==header)throw fail('Cambió la estructura de BaseApp. Actualizá antes de guardar.',409);
+    if(visit){
+     const columns=(rows[0]||[]).flatMap((title,i)=>portfolio.normalizeAnswer(title)==='visita presencial'?[i]:[]);
+     if(columns.length!==1)throw fail('Debe haber una única columna «Visita presencial» en Base Consultor App.',409);
+     column=columns[0];
+    }else if(idColumn<15||emailColumn!==0||String(rows[0]?.[column]??'')!==header)throw fail('Cambió la estructura de BaseApp. Actualizá antes de guardar.',409);
     const matches=sellerMatches(rows,sellerId);
     if(matches.length!==1)throw fail('No se encuentra un comercio único con ese ID.',409);
-    const {row,index}=matches[0],original=await cellDetails(c,index,column);if(original.value!==expected)throw fail('Este dato cambió en Sheets u otro dispositivo. Cerrá la edición y revisá el valor actualizado.',409);
+    const {index}=matches[0],original=await cellDetails(c,index,column);
+    if(!visit&&original.value!==expected)throw fail('Este dato cambió en Sheets u otro dispositivo. Cerrá la edición y revisá el valor actualizado.',409);
     if(column===0&&(!value.trim()||rows.some((r,i)=>i>0&&i!==index&&String(r[0]??'').trim().toLowerCase()===value.trim().toLowerCase())))throw fail('El mail es obligatorio y no puede repetirse.');
-    if(value===expected){confirmed=true;return send(200,{saved:true});}
-    if(original.hasFormula&&!checkProof(c,body.formulaApproval,{sellerId,column,expected,value,header,step:2}))throw fail('El campo contiene una fórmula. Se requieren ambas confirmaciones antes de reemplazarla o eliminarla.',409);
+    if(value===original.value){confirmed=true;return send(200,{saved:true});}
+    if(!visit&&original.hasFormula&&!checkProof(c,body.formulaApproval,{sellerId,column,expected,value,header,step:2}))throw fail('El campo contiene una fórmula. Se requieren ambas confirmaciones antes de reemplazarla o eliminarla.',409);
     if(!await lock('mark',owner))throw fail('Venció la protección del guardado. No se modificó la planilla.',409);writing=true;
     generation++;snapshot=null;snapshotAt=0;snapshotPending=null;
     try{await googleRequest(c,':batchUpdate',{requests:[{updateCells:{range:{sheetId:c.source?.portfolioId??192864634,startRowIndex:index,endRowIndex:index+1,startColumnIndex:column,endColumnIndex:column+1},rows:[{values:[{userEnteredValue:sellerCellValue(column,value)}]}],fields:'userEnteredValue'}}]},'write');}

@@ -36,7 +36,19 @@ window.enableColumnDrag=(body,chosen,paint)=>{
 
 window.consultorMerchantUrl=seller=>{if(seller.hasMerchantId===false)return null;const index=portfolioHeaders.findIndex(h=>String(h).replace(/[\s_]/g,'').toLowerCase()==='businessid');const businessId=String(seller.businessId||seller.business_id||(index>=0?seller.sourceValues?.[index]:'')||seller.id||'').trim(),custId=String(seller.id??'').trim();if(!businessId||!custId)return null;const url='https://www.mercadopago.com.ar/multichannel/channel/cc/store?'+new URLSearchParams({businessId,custId}).toString();return 'mercadopago://webview?url='+encodeURIComponent(url);};
 window.consultorSurveyUrl=(seller,kind)=>{if(seller.hasMerchantId===false)return null;if(kind==='coach')return window.consultorMerchantUrl(seller);if(kind==='register'){const custId=window.ConsultorMercadoPago.custId(seller,portfolioHeaders);if(!custId)return null;return 'mercadopago://webview?url='+encodeURIComponent('https://www.mercadopago.com.ar/blue-hero/new-consultation?sellerId='+custId+'&page=CC');}const id=String(kind==='coach'?(seller.id??''):(seller.sourceValues?.[15]??seller.id??'')).trim();if(!id)return null;const url=kind==='register'?'https://www.mercadopago.com.ar/blue-hero/new-consultation?sellerId='+encodeURIComponent(id)+'&page=CC':'https://www.mercadopago.com.ar/blue-hero/store/details?storeId='+encodeURIComponent(id);return 'mercadopago://webview?url='+encodeURIComponent(url);};
-const oldContactButtons=contactButtons;contactButtons=s=>oldContactButtons(s)+`<div class="survey-buttons">${[['register','Registrar encuesta'],['verify','Corroborar encuesta']].map(([kind,label])=>{const url=window.consultorSurveyUrl(s,kind);return url?`<a class="mini" ${kind==='register'?window.ConsultorMercadoPago.attributes(url):`href="${opEscape(url)}"`} aria-label="${label} de ${opEscape(s.n)}" ${kind==='coach'?'target="_blank" rel="noopener noreferrer" title="Abrir la ficha del comercio en Mercado Pago"':''}>${label}</a>`:kind==='coach'?`<button class="mini" disabled title="Falta el ID del comercio para abrirlo" aria-label="Abrir en MP: faltan identificadores">${label}</button>`:`<button class="mini" data-survey-missing>${label}</button>`;}).join('')}</div>`;
+const oldContactButtons=contactButtons;contactButtons=s=>oldContactButtons(s)+`<div class="survey-buttons">${[['register','Registrar encuesta'],['verify','Corroborar encuesta']].map(([kind,label])=>{const url=window.consultorSurveyUrl(s,kind);return url?`<a class="mini" ${kind==='register'?window.ConsultorMercadoPago.attributes(url)+' data-survey-visit='+JSON.stringify(opEscape(String(s.id))):`href="${opEscape(url)}"`} aria-label="${label} de ${opEscape(s.n)}" ${kind==='coach'?'target="_blank" rel="noopener noreferrer" title="Abrir la ficha del comercio en Mercado Pago"':''}>${label}</a>`:kind==='coach'?`<button class="mini" disabled title="Falta el ID del comercio para abrirlo" aria-label="Abrir en MP: faltan identificadores">${label}</button>`:`<button class="mini" data-survey-missing>${label}</button>`;}).join('')}</div>`;
+document.addEventListener('click',event=>{
+ const link=event.target.closest('a[data-survey-visit]');
+ if(!link)return;
+ fetch('/api/sheets',{
+  method:'POST',credentials:'same-origin',keepalive:true,
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({operation:'recordSurveyVisit',sellerId:link.dataset.surveyVisit,clickedAt:Date.now()})
+ }).then(async response=>{
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'No se pudo registrar la fecha de visita.');
+ }).catch(error=>showOpNotice(error.message||'No se pudo registrar la fecha de visita.'));
+},true);
 document.addEventListener('click',e=>{if(e.target.closest('[data-survey-missing]')){e.preventDefault();e.stopImmediatePropagation();showOpNotice('Este comercio no tiene Cust ID. No se puede abrir su página en Mercado Pago.');}},true);
 
 let devicePosition=null,deviceMarker=null,deviceAccuracy=null,deviceWatch=null,deviceBusy=false,locationMessage='',deviceRequested=false;
