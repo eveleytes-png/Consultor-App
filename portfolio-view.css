@@ -119,3 +119,12 @@ dialog.cartera-filters .primary{background:#5546ff;color:white;border-color:#554
  .cartera-view .map-results-summary>span:first-child .map-summary-found{display:none}
  .cartera-view .cartera-stats .bobbin-stat small,.cartera-view [data-bobbin-map-summary] small{font-size:8px;line-height:1.1;margin-top:2px}
 }
+@media(max-width:600px){
+ .cartera-view .portfolio-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+ .cartera-view .portfolio-tools .location-status,.cartera-view .portfolio-tools .tool-unavailable{grid-column:1/-1}
+ .cartera-view .portfolio-tools>button{
+  min-width:0;min-height:44px;height:auto;padding:4px 3px;gap:4px;
+  white-space:normal;text-align:center;font-size:11px;line-height:1.15;overflow-wrap:anywhere;
+ }
+ .cartera-view .portfolio-tools>button .cartera-action-icon{display:none}
+}
