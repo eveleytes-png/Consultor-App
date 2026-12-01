@@ -48,4 +48,16 @@ sellers[1].sourceValues[1]='Nueva 123, Posadas';assert.equal(run('sellerCoordina
 let finish;const pending=ctx.window.resolveSellerLocations(()=>new Promise(r=>finish=r));sellers[1].latlog='-29,-57';finish({results:[{sellerId:'2',address:'Nueva 123, Posadas',status:'resolved',coordinates:[-27,-55]}]});await pending;assert.equal(run('sellerCoordinates(s).join()'),'-29,-57');
 sellers[1].latlog='';await ctx.window.resolveSellerLocations(async()=>{throw Error('offline');});assert.equal(run('sellerCoordinates(s)'),null);
 ctx.window.clearSellerGeocodes();assert.equal(run('sellerGeocodes.size'),0);
+let paints=0,batches=0;
+ctx.page='sellers';ctx.document.querySelector=()=>({});ctx.renderSellerResults=()=>paints++;ctx.filteredSellers=()=>sellers;
+ctx.window.refreshOpenSellerDetails=()=>assert.fail('Geocoding must not repaint seller details');
+sellers.splice(0,sellers.length,...Array.from({length:6},(_,i)=>({id:String(i),latlog:'',sourceValues:['',address]})));
+await ctx.window.resolveSellerLocations(async ids=>{
+ batches++;
+ return {results:ids.map(sellerId=>({sellerId,address,status:'resolved',coordinates:[-27.37,-55.9]}))};
+});
+assert.equal(batches,2);assert.equal(paints,1);
+ctx.window.clearSellerGeocodes();
+await ctx.window.resolveSellerLocations(async()=>({results:[]}));
+assert.equal(paints,1);
 console.log('PASS: strict precision, ambiguity and incomplete addresses rejected; provider dedup/cache/errors; primary coordinates bypass geocoding; address changes and delayed responses cannot reuse stale positions; logout clears cache.');

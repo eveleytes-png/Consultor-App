@@ -16,13 +16,12 @@ function sellerCoordinates(s){
 window.clearSellerGeocodes=()=>{geolocationEpoch++;sellerGeocodes.clear();};
 window.resolveSellerLocations=async function(load){
  const epoch=++geolocationEpoch;
+ const changedLocations=new Set();
  const candidates=sellers.filter(s=>{
   const key=String(s.id),address=sellerAddress(s),hit=sellerGeocodes.get(key);
   if(sellerHasLatLong(s)||!address.trim()){sellerGeocodes.delete(key);return false;}
   return !hit||hit.address!==address||hit.until<=Date.now();
  });
- // Clear obsolete coordinates before any asynchronous request can return.
- for(const s of candidates)sellerGeocodes.delete(String(s.id));
  for(let i=0;i<candidates.length;i+=5){
   if(epoch!==geolocationEpoch)return;
   const batch=candidates.slice(i,i+5),addresses=new Map(batch.map(s=>[String(s.id),sellerAddress(s)]));let results=[];
@@ -33,9 +32,11 @@ window.resolveSellerLocations=async function(load){
    if(!current||sellerHasLatLong(current)||sellerAddress(current)!==address)continue;
    const r=results.find(r=>String(r.sellerId)===String(s.id)&&r.address===address);
    const coords=r?.status==='resolved'&&Array.isArray(r.coordinates)?parseLatLog(r.coordinates.join(',')):null;
-   sellerGeocodes.set(String(s.id),{address,coordinates:coords,until:Date.now()+(r&&r.status!=='unavailable'?86400000:60000)});
+   const key=String(s.id),previous=sellerGeocodes.get(key);
+   const previousCoords=previous?.address===address?previous.coordinates:null;
+   if(coords?.join(',')!==previousCoords?.join(','))changedLocations.add(key);
+   sellerGeocodes.set(key,{address,coordinates:coords,until:Date.now()+(r&&r.status!=='unavailable'?86400000:60000)});
   }
-  if(page==='sellers'&&document.querySelector('#seller-results'))renderSellerResults();
-  window.refreshUnlocatedSellers?.();window.refreshOpenSellerDetails?.();
  }
+ if(page==='sellers'&&changedLocations.size&&document.querySelector('#seller-results')&&filteredSellers().some(s=>changedLocations.has(String(s.id))))renderSellerResults();
 };
