@@ -77,8 +77,16 @@ profileConfiguration=function(){
 };
 const mapTilerKey='KYoipt2HoFR1VlH9eqkJ';
 let geographicMap=null,mapLibraryPromise=null,mapBaseLayer="Mapa",mapViewport=null;
+const expandedMapSellers=new Set();
+// Use the whole filtered business zone, never just the closest screen-space points.
+function sellerMapZone(s,rows){
+ const normalize=v=>String(v??'').trim().toLocaleLowerCase('es-AR'),zone=normalize(s.z),subzone=normalize(s.s);
+ if(zone||subzone)return rows.filter(other=>(!zone||normalize(other.z)===zone)&&(!subzone||normalize(other.s)===subzone));
+ const origin=sellerCoordinates(s),radians=n=>n*Math.PI/180;
+ return rows.filter(other=>{const point=sellerCoordinates(other),lat=radians(point[0]-origin[0]),lng=radians(point[1]-origin[1]);const a=Math.sin(lat/2)**2+Math.cos(radians(origin[0]))*Math.cos(radians(point[0]))*Math.sin(lng/2)**2;return 6371*2*Math.atan2(Math.sqrt(a),Math.sqrt(Math.max(0,1-a)))<=1.5;});
+}
 function sellerMapCriteria(){return JSON.stringify([sellerSearch,Object.entries(sellerFilters).sort(([a],[b])=>a.localeCompare(b)).map(([key,value])=>[key,value instanceof Set?[...value].sort():value])]);}
-function resetMapViewport(){mapViewport=null;mapSelected=null;}
+function resetMapViewport(){mapViewport=null;mapSelected=null;expandedMapSellers.clear();}
 window.addEventListener('popstate',resetMapViewport);
 document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a){const url=new URL(a.href,location.href);if(url.origin===location.origin&&url.pathname===location.pathname&&a.target!=='_blank')resetMapViewport();}},true);
 function mapLibrary(){
@@ -167,58 +175,24 @@ mapLibrary().then(L=>{
  // Leaflet converts mouse clicks and touch taps into this event. Controls and markers are excluded.
  map.on('click',e=>{if(e.originalEvent?.target?.closest?.('.leaflet-marker-icon,.leaflet-control,.leaflet-popup'))return;closeSellerCard();});
  function selectSeller(s){map.closePopup();mapSelected=s.id;paintSellerCard(s);}
- const points=located.map(seller=>({seller,point:sellerCoordinates(seller)}));
- const markers=L.layerGroup().addTo(map);
- function drawMarkers(){
-  markSelectedSeller(null);
-  markersBySeller.clear();
-  markers.clearLayers();
-  const bounds=map.getBounds().pad(0.15);
-  const groups=new Map();
-  for(const entry of points){
-   if(!bounds.contains(entry.point))continue;
-   const pixel=map.project(entry.point);
-   const key=Math.floor(pixel.x/48)+':'+Math.floor(pixel.y/48);
-   if(!groups.has(key))groups.set(key,[]);
-   groups.get(key).push(entry);
-  }
-  for(const group of groups.values()){
-   const {seller,point}=group[0],count=group.length;
-   const title=count>1?count+' comercios':seller.n;
-   const marker=L.marker(point,{...(count===1?{visitSellerId:seller.id}:{}),title,alt:title,icon:L.divIcon({
-    className:count>1?'seller-map-group':'seller-map-marker',
-    html:count>1?String(count):'<span style="background:'+sellerColor(seller)+'"></span>',
-    iconSize:count>1?[34,34]:[20,20],iconAnchor:count>1?[17,17]:[10,10]
-   })}).addTo(markers);
-   for(const {seller:member} of group)markersBySeller.set(member.id,marker);
-   marker.on('click',()=>{
-    if(count===1){selectSeller(seller);return;}
-    const canSeparate=group.some(entry=>entry.point[0]!==point[0]||entry.point[1]!==point[1]);
-    if(canSeparate&&map.getZoom()<map.getMaxZoom()){
-     closeSellerCard();
-     map.setView(point,Math.min(map.getZoom()+2,map.getMaxZoom()));
-     return;
-    }
-    const content=document.createElement('div');
-    for(const {seller:member} of group){
-     const button=document.createElement('button');
-     button.type='button';
-     button.className='secondary seller-map-group-option';
-     button.textContent=member.n||'Ver comercio';
-     button.onclick=()=>selectSeller(member);
-     content.append(button);
-    }
-    marker.bindPopup(content,{maxHeight:220,autoPan:false}).openPopup();
-   });
-  }
-  markSelectedSeller(mapSelected);
+ for(const s of located){
+  const marker=L.marker(sellerCoordinates(s),{visitSellerId:s.id,title:s.n,alt:'Ubicación de '+s.n,icon:L.divIcon({className:'seller-map-marker',html:`<span style="background:${sellerColor(s)}"></span>`,iconSize:[20,20],iconAnchor:[10,10]})}).addTo(map);
+  markersBySeller.set(s.id,marker);
+  marker.on('click',e=>{
+   const center=map.latLngToContainerPoint(marker.getLatLng());
+   const nearby=located.filter(other=>map.latLngToContainerPoint(sellerCoordinates(other)).distanceTo(center)<24);
+   if(nearby.length>1&&!expandedMapSellers.has(s.id)){const zone=sellerMapZone(s,located);zone.forEach(seller=>expandedMapSellers.add(seller.id));closeSellerCard();map.fitBounds(zone.map(seller=>sellerCoordinates(seller)),{paddingTopLeft:[48,48],paddingBottomRight:[64,80],maxZoom:15});return;}
+   // Identical coordinates cannot separate with zoom. Repeated taps cycle those sellers.
+   const point=sellerCoordinates(s),coincident=located.filter(other=>{const p=sellerCoordinates(other);return Math.abs(p[0]-point[0])<1e-7&&Math.abs(p[1]-point[1])<1e-7;});
+   const previous=coincident.findIndex(other=>other.id===mapSelected);
+   selectSeller(coincident.length>1?coincident[(previous+1)%coincident.length]:s);
+  });
  }
  const selected=located.find(s=>s.id===mapSelected);if(selected)paintSellerCard(selected);
  function rememberViewport(){
   if(located.length)mapViewport={center:map.getCenter(),zoom:map.getZoom(),criteria};
  }
  rememberViewport();
- drawMarkers();
- map.on('moveend',()=>{rememberViewport();drawMarkers();});
+ map.on('moveend',rememberViewport);
  window.restoreDeviceMarker?.(map);
 }).catch(e=>{if(host.isConnected){status.hidden=false;status.textContent=e.message;}});};

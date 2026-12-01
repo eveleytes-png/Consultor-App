@@ -132,5 +132,3 @@ body:not(.connection-checked) main>*{display:none}body:not(.connection-checked) 
 .portfolio-reconciliation-empty h3,.portfolio-reconciliation-empty p{margin:0}
 
 .seller-map-marker-selected span{outline:1px solid #292932;outline-offset:2px}
-.seller-map-group{display:grid;place-items:center;border:2px solid white;border-radius:50%;background:#26304a;color:white;font-weight:700;box-shadow:0 1px 5px #0006}
-.seller-map-group-option{display:block;width:100%;margin:4px 0;text-align:left;overflow-wrap:anywhere}

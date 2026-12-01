@@ -51,21 +51,85 @@ document.addEventListener('click',event=>{
 },true);
 document.addEventListener('click',e=>{if(e.target.closest('[data-survey-missing]')){e.preventDefault();e.stopImmediatePropagation();showOpNotice('Este comercio no tiene Cust ID. No se puede abrir su página en Mercado Pago.');}},true);
 
-let devicePosition=null,deviceMarker=null,deviceAccuracy=null,deviceWatch=null,deviceBusy=false,locationMessage='',deviceRequested=false;
+let devicePosition=null,deviceMarker=null,deviceAccuracy=null,deviceMap=null;
+let deviceWatch=null,deviceBusy=false,deviceLocationEpoch=0,locationMessage='',deviceRequested=false;
 function locationStatus(message){locationMessage=message;const el=document.querySelector('[data-location-status]');if(el)el.textContent=message;}
 window.restoreDeviceMarker=map=>{
- if(!devicePosition||!window.L)return;deviceMarker?.remove();deviceAccuracy?.remove();
- deviceAccuracy=window.L.circle(devicePosition,{radius:devicePosition.accuracy||10,color:'#155EEF',weight:1,fillOpacity:.07,interactive:false}).addTo(map);
+ if(!devicePosition||!window.L)return;
+ const radius=devicePosition.accuracy||10;
+ if(deviceMap===map&&deviceMarker&&deviceAccuracy){
+  deviceMarker.setLatLng(devicePosition);
+  deviceAccuracy.setLatLng(devicePosition).setRadius(radius);
+  return;
+ }
+ removeDeviceLayers();
+ deviceMap=map;
+ deviceAccuracy=window.L.circle(devicePosition,{radius,color:'#155EEF',weight:1,fillOpacity:.07,interactive:false}).addTo(map);
  deviceMarker=window.L.marker(devicePosition,{title:'Tu ubicación',zIndexOffset:1000,icon:window.L.divIcon({className:'device-location-marker',html:'<span></span>',iconSize:[24,24],iconAnchor:[12,12]})}).addTo(map).bindTooltip('Tu ubicación');
-
 };
-function locationSuccess(pos,center=false){deviceBusy=false;devicePosition=[pos.coords.latitude,pos.coords.longitude];devicePosition.accuracy=pos.coords.accuracy;locationStatus('');if(geographicMap&&window.L){window.restoreDeviceMarker(geographicMap);if(center)geographicMap.setView(devicePosition,Math.max(geographicMap.getZoom(),17));}if(center)startDeviceLocation();}
-function locationError(error){deviceBusy=false;const message=error.code===1?'Ubicación no autorizada. Habilitala en los permisos del navegador.':error.code===2?'No se pudo determinar tu ubicación. Activá la ubicación del dispositivo y reintentá.':'La ubicación tardó demasiado. Tocá el botón de centrar ubicación para reintentar.';locationStatus(message);if(error.code===1&&deviceWatch!==null){navigator.geolocation.clearWatch(deviceWatch);deviceWatch=null;}}
-function showDevicePosition(){deviceRequested=true;if(devicePosition&&geographicMap)geographicMap.setView(devicePosition,Math.max(geographicMap.getZoom(),17));if(!navigator.geolocation){locationStatus('Este dispositivo no permite obtener la ubicación.');return;}if(deviceBusy)return;deviceBusy=true;locationStatus('Buscando tu ubicación…');navigator.geolocation.getCurrentPosition(pos=>locationSuccess(pos,true),locationError,{enableHighAccuracy:true,timeout:20000,maximumAge:0});}
+function removeDeviceLayers(){
+ deviceMarker?.remove();
+ deviceAccuracy?.remove();
+ deviceMarker=null;
+ deviceAccuracy=null;
+ deviceMap=null;
+}
+function locationSuccess(pos,center=false){
+ devicePosition=[pos.coords.latitude,pos.coords.longitude];
+ devicePosition.accuracy=pos.coords.accuracy;
+ locationStatus('');
+ if(geographicMap&&window.L){
+  window.restoreDeviceMarker(geographicMap);
+  if(center)geographicMap.setView(devicePosition,Math.max(geographicMap.getZoom(),17));
+ }
+ if(center)startDeviceLocation();
+}
+function locationError(error){
+ const message=error.code===1?'Ubicación no autorizada. Habilitala en los permisos del navegador.':error.code===2?'No se pudo determinar tu ubicación. Activá la ubicación del dispositivo y reintentá.':'La ubicación tardó demasiado. Tocá el botón de centrar ubicación para reintentar.';
+ locationStatus(message);
+ if(error.code===1)stopDeviceLocation();
+}
+function showDevicePosition(){
+ deviceRequested=true;
+ if(devicePosition&&geographicMap)geographicMap.setView(devicePosition,Math.max(geographicMap.getZoom(),17));
+ if(!navigator.geolocation){locationStatus('Este dispositivo no permite obtener la ubicación.');return;}
+ if(deviceBusy)return;
+ deviceBusy=true;
+ locationStatus('Buscando tu ubicación…');
+ const epoch=deviceLocationEpoch;
+ navigator.geolocation.getCurrentPosition(pos=>{
+  if(epoch!==deviceLocationEpoch)return;
+  deviceBusy=false;
+  locationSuccess(pos,true);
+ },error=>{
+  if(epoch!==deviceLocationEpoch)return;
+  deviceBusy=false;
+  locationError(error);
+ },{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+}
 window.centerDeviceOnMap=showDevicePosition;
-window.clearDeviceLocation=()=>{deviceMarker?.remove();deviceAccuracy?.remove();stopDeviceLocation();devicePosition=null;deviceRequested=false;locationMessage='';};
-function startDeviceLocation(){if(!deviceRequested||deviceWatch!==null||!navigator.geolocation?.watchPosition)return;locationStatus(devicePosition?locationMessage:'Buscando tu ubicación…');deviceWatch=navigator.geolocation.watchPosition(pos=>locationSuccess(pos),locationError,{enableHighAccuracy:true,timeout:20000,maximumAge:15000});}
-function stopDeviceLocation(){if(deviceWatch!==null){navigator.geolocation?.clearWatch(deviceWatch);deviceWatch=null;}deviceMarker=null;deviceAccuracy=null;}
+window.clearDeviceLocation=()=>{
+ stopDeviceLocation();
+ removeDeviceLayers();
+ devicePosition=null;
+ deviceRequested=false;
+ locationStatus('');
+};
+function startDeviceLocation(){
+ if(!deviceRequested||deviceWatch!==null||!navigator.geolocation?.watchPosition)return;
+ locationStatus(devicePosition?locationMessage:'Buscando tu ubicación…');
+ const epoch=deviceLocationEpoch;
+ deviceWatch=navigator.geolocation.watchPosition(pos=>{
+  if(epoch===deviceLocationEpoch)locationSuccess(pos);
+ },error=>{
+  if(epoch===deviceLocationEpoch)locationError(error);
+ },{enableHighAccuracy:true,timeout:20000,maximumAge:15000});
+}
+function stopDeviceLocation(){
+ deviceLocationEpoch++;
+ deviceBusy=false;
+ if(deviceWatch!==null){navigator.geolocation?.clearWatch(deviceWatch);deviceWatch=null;}
+}
 window.addEventListener('pagehide',stopDeviceLocation);window.addEventListener('popstate',()=>{if(new URL(location.href).searchParams.get('pantalla')!=='sellers')stopDeviceLocation();});document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a){try{const url=new URL(a.href,location.href);if(url.origin===location.origin&&url.searchParams.get('pantalla')!=='sellers')stopDeviceLocation();}catch{}}},true);document.addEventListener('visibilitychange',()=>{if(document.hidden)stopDeviceLocation();else if(page==='sellers'&&sellerView==='map')startDeviceLocation();});
 
 function routeLinks(rows,mobile=/Android|iPhone|iPad/i.test(navigator.userAgent)){const coords=rows.map(s=>sellerCoordinates(s)).filter(Boolean);if(!coords.length)return [];const limit=mobile?4:10,links=[];let origin=devicePosition||coords.shift();while(coords.length){const stops=coords.splice(0,limit-1),dest=stops.at(-1),url=new URL('https://www.google.com/maps/dir/');url.search=new URLSearchParams({api:'1',origin:origin.join(','),destination:dest.join(','),travelmode:'driving',...(stops.length>1?{waypoints:stops.slice(0,-1).map(p=>p.join(',')).join('|')}:{})}).toString();links.push(url.href);origin=dest;}if(!links.length){const url=new URL('https://www.google.com/maps/dir/');url.search=new URLSearchParams({api:'1',destination:origin.join(','),travelmode:'driving'}).toString();links.push(url.href);}return links;}
@@ -136,7 +200,7 @@ window.showUnlocatedSellers=function(rows){
 };
 window.refreshUnlocatedSellers=()=>document.querySelectorAll('dialog[open].unlocated-dialog').forEach(d=>d.refreshUnlocated?.());
 function printPortfolio(){const {table,rows}=exportRows(true);if(!rows.length){showOpNotice('No hay comercios para imprimir.');return;}const d=opDialog('Comercios filtrados',`<p>${rows.length} comercios</p><div class="print-portfolio"><table><thead><tr>${table[0].map(v=>`<th>${opEscape(v)}</th>`).join('')}</tr></thead><tbody>${table.slice(1).map(r=>`<tr>${r.map(v=>`<td>${opEscape(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="form-footer"><button class="primary" data-print>Imprimir</button></div>`,true);d.classList.add('portfolio-print-dialog');d.querySelector('[data-print]').onclick=()=>window.print();}
-const oldSellerResults=renderSellerResults;renderSellerResults=function(){oldSellerResults();deviceMarker=null;deviceAccuracy=null;const root=document.querySelector('#seller-results');if(!root)return;const tools=document.createElement('div');tools.className='toolbar portfolio-tools';tools.innerHTML=`${sellerView==='map'?'<span class="location-status" data-location-status role="status"></span>':''}<button class="secondary" data-routes>Crear rutas</button><button class="secondary" data-excel>Descargar planilla</button><button class="secondary" data-backup-baseapp title="Guardar todos los valores de BaseApp sin filtros. No incluye fórmulas, formatos ni otras pestañas.">Copia de BaseApp</button><button type="button" class="secondary" data-reconcile-sellers>Conciliar sellers</button>`;root.prepend(tools);tools.querySelector('[data-device-position]')?.addEventListener('click',showDevicePosition);if(sellerView==='map'){locationStatus(locationMessage);startDeviceLocation();}else stopDeviceLocation();const rows=filteredSellers(),hasLocation=rows.some(s=>sellerCoordinates(s));const routes=tools.querySelector('[data-routes]'),download=tools.querySelector('[data-excel]');routes.disabled=!hasLocation;download.disabled=!rows.length;if(!hasLocation){const reason=document.createElement('small');reason.className='tool-unavailable';reason.textContent='No hay comercios con ubicación válida para crear rutas.';routes.setAttribute('aria-describedby','route-unavailable');reason.id='route-unavailable';tools.append(reason);}routes.onclick=routesDialog;download.onclick=exportPortfolio;const backup=tools.querySelector('[data-backup-baseapp]');backup.disabled=baseAppBackupBusy;backup.onclick=()=>backupBaseApp(backup);};
+const oldSellerResults=renderSellerResults;renderSellerResults=function(){oldSellerResults();const root=document.querySelector('#seller-results');if(!root)return;const tools=document.createElement('div');tools.className='toolbar portfolio-tools';tools.innerHTML=`${sellerView==='map'?'<span class="location-status" data-location-status role="status"></span>':''}<button class="secondary" data-routes>Crear rutas</button><button class="secondary" data-excel>Descargar planilla</button><button class="secondary" data-backup-baseapp title="Guardar todos los valores de BaseApp sin filtros. No incluye fórmulas, formatos ni otras pestañas.">Copia de BaseApp</button><button type="button" class="secondary" data-reconcile-sellers>Conciliar sellers</button>`;root.prepend(tools);tools.querySelector('[data-device-position]')?.addEventListener('click',showDevicePosition);if(sellerView==='map'){locationStatus(locationMessage);startDeviceLocation();}else stopDeviceLocation();const rows=filteredSellers(),hasLocation=rows.some(s=>sellerCoordinates(s));const routes=tools.querySelector('[data-routes]'),download=tools.querySelector('[data-excel]');routes.disabled=!hasLocation;download.disabled=!rows.length;if(!hasLocation){const reason=document.createElement('small');reason.className='tool-unavailable';reason.textContent='No hay comercios con ubicación válida para crear rutas.';routes.setAttribute('aria-describedby','route-unavailable');reason.id='route-unavailable';tools.append(reason);}routes.onclick=routesDialog;download.onclick=exportPortfolio;const backup=tools.querySelector('[data-backup-baseapp]');backup.disabled=baseAppBackupBusy;backup.onclick=()=>backupBaseApp(backup);};
 })();
 
 
