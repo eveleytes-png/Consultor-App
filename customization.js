@@ -110,8 +110,9 @@ mapLibrary().then(L=>{
  const satellite=L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'});
  const layers={'Satélite':satellite};
  satellite.on('tileerror',()=>{if(map.hasLayer(satellite)){status.hidden=false;status.textContent='No se pudo cargar parte de la vista satelital.';}});
+ const streetStyle='https://api.maptiler.com/maps/streets-v4/style.json?key='+encodeURIComponent(mapTilerKey);
  try{
-  if(L.maplibreGL)layers.Mapa=L.maplibreGL({style:'https://api.maptiler.com/maps/streets-v4/style.json?key='+encodeURIComponent(mapTilerKey),interactive:false});
+  if(L.maplibreGL)layers.Mapa=L.maplibreGL({style:streetStyle,interactive:false});
   (layers[mapBaseLayer]||satellite).addTo(map);
  }catch{
   if(layers.Mapa&&map.hasLayer(layers.Mapa))map.removeLayer(layers.Mapa);
