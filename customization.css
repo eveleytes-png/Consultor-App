@@ -130,3 +130,5 @@ body:not(.connection-checked) main>*{display:none}body:not(.connection-checked) 
 .portfolio-reconciliation-dialog .portfolio-reconciliation-empty{align-items:center;justify-content:center;text-align:center;gap:12px}
 .portfolio-reconciliation-empty>span{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:#fff5b8;color:#695700;font-size:28px}
 .portfolio-reconciliation-empty h3,.portfolio-reconciliation-empty p{margin:0}
+
+.seller-map-marker-selected span{outline:1px solid #292932;outline-offset:2px}

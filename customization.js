@@ -122,8 +122,22 @@ mapLibrary().then(L=>{
  L.control.zoom({position:'bottomright'}).addTo(map);
  const locate=L.control({position:'bottomright'});locate.onAdd=()=>{const box=L.DomUtil.create('div','leaflet-bar device-center-control');const button=document.createElement('button');button.type='button';button.setAttribute('aria-label','Centrar en mi ubicación');button.title='Centrar en mi ubicación';button.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3" stroke="currentColor" stroke-width="2"/></svg>';button.onclick=()=>window.centerDeviceOnMap?.();box.append(button);L.DomEvent.disableClickPropagation(box);L.DomEvent.disableScrollPropagation(box);return box;};locate.addTo(map);
  map.on('moveend zoomend',()=>{mapViewport={center:map.getCenter(),zoom:map.getZoom(),criteria};});
- function closeSellerCard(){mapSelected=null;card.replaceChildren();}
+ const markersBySeller=new Map();
+ let selectedMarker=null;
+ function markSelectedSeller(id){
+  if(selectedMarker){
+   selectedMarker.getElement().classList.remove('seller-map-marker-selected');
+   selectedMarker.setZIndexOffset(0);
+  }
+  selectedMarker=markersBySeller.get(id)||null;
+  if(selectedMarker){
+   selectedMarker.getElement().classList.add('seller-map-marker-selected');
+   selectedMarker.setZIndexOffset(1000);
+  }
+ }
+ function closeSellerCard(){mapSelected=null;markSelectedSeller(null);card.replaceChildren();}
  function paintSellerCard(s){
+  markSelectedSeller(s.id);
   card.innerHTML=liveSellerCard(s);
   const close=document.createElement('button');close.type='button';close.className='map-card-close';close.setAttribute('aria-label','Cerrar ficha del comercio');close.textContent='×';
   close.onclick=e=>{e.stopPropagation();closeSellerCard();};card.querySelector('.seller').append(close);
@@ -133,6 +147,7 @@ mapLibrary().then(L=>{
  function selectSeller(s){map.closePopup();mapSelected=s.id;paintSellerCard(s);}
  for(const s of located){
   const marker=L.marker(sellerCoordinates(s),{visitSellerId:s.id,title:s.n,alt:'Ubicación de '+s.n,icon:L.divIcon({className:'seller-map-marker',html:`<span style="background:${sellerColor(s)}"></span>`,iconSize:[20,20],iconAnchor:[10,10]})}).addTo(map);
+  markersBySeller.set(s.id,marker);
   marker.on('click',e=>{
    const center=map.latLngToContainerPoint(marker.getLatLng());
    const nearby=located.filter(other=>map.latLngToContainerPoint(sellerCoordinates(other)).distanceTo(center)<24);
