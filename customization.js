@@ -77,16 +77,8 @@ profileConfiguration=function(){
 };
 const mapTilerKey='KYoipt2HoFR1VlH9eqkJ';
 let geographicMap=null,mapLibraryPromise=null,mapBaseLayer="Mapa",mapViewport=null;
-const expandedMapSellers=new Set();
-// Use the whole filtered business zone, never just the closest screen-space points.
-function sellerMapZone(s,rows){
- const normalize=v=>String(v??'').trim().toLocaleLowerCase('es-AR'),zone=normalize(s.z),subzone=normalize(s.s);
- if(zone||subzone)return rows.filter(other=>(!zone||normalize(other.z)===zone)&&(!subzone||normalize(other.s)===subzone));
- const origin=sellerCoordinates(s),radians=n=>n*Math.PI/180;
- return rows.filter(other=>{const point=sellerCoordinates(other),lat=radians(point[0]-origin[0]),lng=radians(point[1]-origin[1]);const a=Math.sin(lat/2)**2+Math.cos(radians(origin[0]))*Math.cos(radians(point[0]))*Math.sin(lng/2)**2;return 6371*2*Math.atan2(Math.sqrt(a),Math.sqrt(Math.max(0,1-a)))<=1.5;});
-}
 function sellerMapCriteria(){return JSON.stringify([sellerSearch,Object.entries(sellerFilters).sort(([a],[b])=>a.localeCompare(b)).map(([key,value])=>[key,value instanceof Set?[...value].sort():value])]);}
-function resetMapViewport(){mapViewport=null;expandedMapSellers.clear();}
+function resetMapViewport(){mapViewport=null;mapSelected=null;}
 window.addEventListener('popstate',resetMapViewport);
 document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a){const url=new URL(a.href,location.href);if(url.origin===location.origin&&url.pathname===location.pathname&&a.target!=='_blank')resetMapViewport();}},true);
 function mapLibrary(){
@@ -96,9 +88,13 @@ function mapLibrary(){
   const css=(href,integrity)=>{if(document.querySelector(`link[href="${href}"]`))return;const node=document.createElement('link');node.rel='stylesheet';node.href=href;if(integrity){node.integrity=integrity;node.crossOrigin='';}document.head.append(node);};
   const script=(src,integrity)=>new Promise((resolve,reject)=>{const node=document.createElement('script');node.src=src;if(integrity){node.integrity=integrity;node.crossOrigin='';}node.onload=resolve;node.onerror=()=>{node.remove();reject(Error('No se pudo cargar el mapa. Revisá tu conexión e intentá nuevamente.'));};document.head.append(node);});
   if(!window.L){css('https://unpkg.com/leaflet@1.9.4/dist/leaflet.css','sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=');await script('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js','sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=');}
+  try {
   css('https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css');
   if(!window.maplibregl)await script('https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js');
   if(!window.L.maplibreGL)await script('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js');
+  } catch {
+   mapLibraryPromise=null;
+  }
   return window.L;
  })().catch(error=>{mapLibraryPromise=null;throw error;});
  return mapLibraryPromise;
@@ -109,29 +105,54 @@ mapLibrary().then(L=>{
  if(!host.isConnected)return;
  const map=geographicMap=L.map(host,{scrollWheelZoom:true,dragging:true,touchZoom:true,zoomControl:false,minZoom:1,maxZoom:19});
  map.attributionControl?.setPosition('bottomleft');
- const layers={
-  'Mapa':L.maplibreGL({style:'https://api.maptiler.com/maps/streets-v4/style.json?key='+encodeURIComponent(mapTilerKey),interactive:false}),
-  'Satélite':L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'})
- };
- for(const layer of Object.values(layers))layer.on('tileerror',()=>{if(map.hasLayer(layer)){status.hidden=false;status.textContent='No se pudo cargar parte del mapa. Podés cambiar de vista o volver a intentar.';}});
- layers[mapBaseLayer].addTo(map);
- const watchVectorErrors=()=>layers.Mapa.getMaplibreMap?.()?.on('error',()=>{if(map.hasLayer(layers.Mapa)){status.hidden=false;status.textContent='No se pudo cargar parte del mapa. Revisá la conexión o probá la vista Satélite.';}});if(mapBaseLayer==='Mapa')watchVectorErrors();
+ if(mapViewport)map.setView(mapViewport.center,mapViewport.zoom);else if(located.length)map.fitBounds(located.map(s=>sellerCoordinates(s)),{padding:[35,60],maxZoom:15});else map.setView([-27.37,-55.9],12);
+
+ const satellite=L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'});
+ const layers={'Satélite':satellite};
+ satellite.on('tileerror',()=>{if(map.hasLayer(satellite)){status.hidden=false;status.textContent='No se pudo cargar parte de la vista satelital.';}});
+ try{
+  if(L.maplibreGL)layers.Mapa=L.maplibreGL({style:'https://api.maptiler.com/maps/streets-v4/style.json?key='+encodeURIComponent(mapTilerKey),interactive:false});
+  (layers[mapBaseLayer]||satellite).addTo(map);
+ }catch{
+  if(layers.Mapa&&map.hasLayer(layers.Mapa))map.removeLayer(layers.Mapa);
+  delete layers.Mapa;
+  satellite.addTo(map);
+ }
+ const watchedVectorMaps=new WeakSet();
+ function watchVectorErrors(){
+  const vector=layers.Mapa?.getMaplibreMap?.();
+  if(!vector||watchedVectorMaps.has(vector))return;
+  watchedVectorMaps.add(vector);
+  vector.on('error',()=>{
+   if(geographicMap!==map||!map.hasLayer(layers.Mapa))return;
+   if(!vector.isStyleLoaded()){
+    map.removeLayer(layers.Mapa);
+    layers['Satélite'].addTo(map);
+    status.hidden=false;
+    status.textContent='Vista satelital de respaldo. El mapa de calles no está disponible.';
+    return;
+   }
+   status.hidden=false;
+   status.textContent='No se pudo cargar parte del mapa de calles. Podés usar la vista Satélite.';
+  });
+ }
+ if(mapBaseLayer==='Mapa')watchVectorErrors();
  L.control.layers(layers,null,{collapsed:false,position:'topright'}).addTo(map);
  map.on('baselayerchange',e=>{mapBaseLayer=e.name;status.hidden=true;if(e.name==='Mapa')watchVectorErrors();});
- status.hidden=true;
+ status.hidden=Boolean(located.length&&layers.Mapa);
+ status.textContent=!located.length?'No hay comercios con ubicación válida.':layers.Mapa?'':'Vista satelital de respaldo.';
  L.control.zoom({position:'bottomright'}).addTo(map);
  const locate=L.control({position:'bottomright'});locate.onAdd=()=>{const box=L.DomUtil.create('div','leaflet-bar device-center-control');const button=document.createElement('button');button.type='button';button.setAttribute('aria-label','Centrar en mi ubicación');button.title='Centrar en mi ubicación';button.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3" stroke="currentColor" stroke-width="2"/></svg>';button.onclick=()=>window.centerDeviceOnMap?.();box.append(button);L.DomEvent.disableClickPropagation(box);L.DomEvent.disableScrollPropagation(box);return box;};locate.addTo(map);
- map.on('moveend zoomend',()=>{mapViewport={center:map.getCenter(),zoom:map.getZoom(),criteria};});
  const markersBySeller=new Map();
  let selectedMarker=null;
  function markSelectedSeller(id){
   if(selectedMarker){
-   selectedMarker.getElement().classList.remove('seller-map-marker-selected');
+   selectedMarker.getElement()?.classList.remove('seller-map-marker-selected');
    selectedMarker.setZIndexOffset(0);
   }
   selectedMarker=markersBySeller.get(id)||null;
   if(selectedMarker){
-   selectedMarker.getElement().classList.add('seller-map-marker-selected');
+   selectedMarker.getElement()?.classList.add('seller-map-marker-selected');
    selectedMarker.setZIndexOffset(1000);
   }
  }
@@ -145,19 +166,58 @@ mapLibrary().then(L=>{
  // Leaflet converts mouse clicks and touch taps into this event. Controls and markers are excluded.
  map.on('click',e=>{if(e.originalEvent?.target?.closest?.('.leaflet-marker-icon,.leaflet-control,.leaflet-popup'))return;closeSellerCard();});
  function selectSeller(s){map.closePopup();mapSelected=s.id;paintSellerCard(s);}
- for(const s of located){
-  const marker=L.marker(sellerCoordinates(s),{visitSellerId:s.id,title:s.n,alt:'Ubicación de '+s.n,icon:L.divIcon({className:'seller-map-marker',html:`<span style="background:${sellerColor(s)}"></span>`,iconSize:[20,20],iconAnchor:[10,10]})}).addTo(map);
-  markersBySeller.set(s.id,marker);
-  marker.on('click',e=>{
-   const center=map.latLngToContainerPoint(marker.getLatLng());
-   const nearby=located.filter(other=>map.latLngToContainerPoint(sellerCoordinates(other)).distanceTo(center)<24);
-   if(nearby.length>1&&!expandedMapSellers.has(s.id)){const zone=sellerMapZone(s,located);zone.forEach(seller=>expandedMapSellers.add(seller.id));closeSellerCard();map.fitBounds(zone.map(seller=>sellerCoordinates(seller)),{paddingTopLeft:[48,48],paddingBottomRight:[64,80],maxZoom:15});return;}
-   // Identical coordinates cannot separate with zoom. Repeated taps cycle those sellers.
-   const point=sellerCoordinates(s),coincident=located.filter(other=>{const p=sellerCoordinates(other);return Math.abs(p[0]-point[0])<1e-7&&Math.abs(p[1]-point[1])<1e-7;});
-   const previous=coincident.findIndex(other=>other.id===mapSelected);
-   selectSeller(coincident.length>1?coincident[(previous+1)%coincident.length]:s);
-  });
+ const points=located.map(seller=>({seller,point:sellerCoordinates(seller)}));
+ const markers=L.layerGroup().addTo(map);
+ function drawMarkers(){
+  markSelectedSeller(null);
+  markersBySeller.clear();
+  markers.clearLayers();
+  const bounds=map.getBounds().pad(0.15);
+  const groups=new Map();
+  for(const entry of points){
+   if(!bounds.contains(entry.point))continue;
+   const pixel=map.project(entry.point);
+   const key=Math.floor(pixel.x/48)+':'+Math.floor(pixel.y/48);
+   if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(entry);
+  }
+  for(const group of groups.values()){
+   const {seller,point}=group[0],count=group.length;
+   const title=count>1?count+' comercios':seller.n;
+   const marker=L.marker(point,{...(count===1?{visitSellerId:seller.id}:{}),title,alt:title,icon:L.divIcon({
+    className:count>1?'seller-map-group':'seller-map-marker',
+    html:count>1?String(count):'<span style="background:'+sellerColor(seller)+'"></span>',
+    iconSize:count>1?[34,34]:[20,20],iconAnchor:count>1?[17,17]:[10,10]
+   })}).addTo(markers);
+   for(const {seller:member} of group)markersBySeller.set(member.id,marker);
+   marker.on('click',()=>{
+    if(count===1){selectSeller(seller);return;}
+    const canSeparate=group.some(entry=>entry.point[0]!==point[0]||entry.point[1]!==point[1]);
+    if(canSeparate&&map.getZoom()<map.getMaxZoom()){
+     closeSellerCard();
+     map.setView(point,Math.min(map.getZoom()+2,map.getMaxZoom()));
+     return;
+    }
+    const content=document.createElement('div');
+    for(const {seller:member} of group){
+     const button=document.createElement('button');
+     button.type='button';
+     button.className='secondary seller-map-group-option';
+     button.textContent=member.n||'Ver comercio';
+     button.onclick=()=>selectSeller(member);
+     content.append(button);
+    }
+    marker.bindPopup(content,{maxHeight:220,autoPan:false}).openPopup();
+   });
+  }
+  markSelectedSeller(mapSelected);
  }
  const selected=located.find(s=>s.id===mapSelected);if(selected)paintSellerCard(selected);
- if(mapViewport)map.setView(mapViewport.center,mapViewport.zoom);else if(located.length)map.fitBounds(located.map(s=>sellerCoordinates(s)),{padding:[35,60],maxZoom:15});else map.setView([-27.37,-55.9],12);window.restoreDeviceMarker?.(map);
-}).catch(e=>{if(host.isConnected)status.textContent=e.message;});};
+ function rememberViewport(){
+  if(located.length)mapViewport={center:map.getCenter(),zoom:map.getZoom(),criteria};
+ }
+ rememberViewport();
+ drawMarkers();
+ map.on('moveend',()=>{rememberViewport();drawMarkers();});
+ window.restoreDeviceMarker?.(map);
+}).catch(e=>{if(host.isConnected){status.hidden=false;status.textContent=e.message;}});};
