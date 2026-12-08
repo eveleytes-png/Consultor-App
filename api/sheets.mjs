@@ -41,7 +41,7 @@ function alternateSource(env){
   return {fileId,portfolioId,stockId,linksId,tabs:{[portfolioId]:'Base Consultor App',[stockId]:'Points_ConsultoresApp',[linksId]:'Links_ConsultoresApp'}};
  }catch{return false;}
 }
-const loginRequired=env=>env.CONSULTOR_REQUIRE_LOGIN==='true'||!!env.CONSULTOR_SHEET_SOURCE;
+const loginRequired=(env,c)=>env.CONSULTOR_REQUIRE_LOGIN==='true'||!!env.CONSULTOR_SHEET_SOURCE||c.allowed.length>1;
 const sellerWritesAllowed=env=>env.GOOGLE_SELLER_WRITES_ENABLED!=='false';
 function configured(c,requireLogin=false){return c.source!==false&&!!(c.email&&c.key&&c.allowed.length&&(!requireLogin||c.secret?.length>=32));}
 function session(cookie,c){try{const raw=(cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(!raw)return null;const parts=raw.split('.');if(parts.length!==2)return null;const signature=createHmac('sha256',c.secret).update(parts[0]).digest(),supplied=Buffer.from(parts[1],'base64url');if(signature.length!==supplied.length||!timingSafeEqual(signature,supplied))return null;const value=JSON.parse(Buffer.from(parts[0],'base64url'));return value.exp>Date.now()/1000&&c.allowed.includes(value.email)?value:null;}catch{return null;}}
@@ -114,9 +114,9 @@ return async(req,res)=>{
  const send=(status,value)=>res.status(status).json(value),c=config(env);
  const tabs=c.source?.tabs||TABS;
  try{
-  if(req.method==='GET'){const required=loginRequired(env),ready=configured(c,required),authenticated=ready&&!!session(req.headers.cookie,c);return send(200,{configured:ready,authenticated,loginRequired:required,connectionReady:ready&&!required,privateStateEnabled:!!(env.SUPABASE_URL&&env.SUPABASE_SERVICE_ROLE_KEY),clientId:c.client,sellerWritesEnabled:authenticated&&sellerWritesAllowed(env),readOnlySource:!!c.source});}
+  if(req.method==='GET'){const required=loginRequired(env,c),ready=configured(c,required),authenticated=ready&&!!session(req.headers.cookie,c);return send(200,{configured:ready,authenticated,loginRequired:required,connectionReady:ready&&!required,privateStateEnabled:!!(env.SUPABASE_URL&&env.SUPABASE_SERVICE_ROLE_KEY),clientId:c.client,sellerWritesEnabled:authenticated&&sellerWritesAllowed(env),readOnlySource:!!c.source});}
   if(req.method!=='POST'){res.setHeader('Allow','GET, POST');return send(405,{error:'Método no permitido.'});}
-  if(!configured(c,loginRequired(env)))return send(503,{error:'Falta configurar la conexión compartida en Vercel.'});
+  if(!configured(c,loginRequired(env,c)))return send(503,{error:'Falta configurar la conexión compartida en Vercel.'});
   if(req.headers.origin!==c.origin)throw fail('Origen no autorizado.',403);
   const body=typeof req.body==='string'?JSON.parse(req.body):req.body;if(!body||Buffer.byteLength(JSON.stringify(body))>2000000)throw fail('Solicitud inválida.');
   if(body.operation==='login'){
@@ -126,7 +126,7 @@ return async(req,res)=>{
    const email=user?.email?.trim().toLowerCase();if(!user?.email_verified||!c.allowed.includes(email))throw fail('Esta cuenta no está autorizada para Consultor App.',403);
    res.setHeader('Set-Cookie',cookieFor(email,c));return send(200,{authenticated:true});
   }
-  if(loginRequired(env)&&!session(req.headers.cookie,c))throw fail('Ingresá con tu cuenta de Google para consultar la planilla.',401);
+  if(loginRequired(env,c)&&!session(req.headers.cookie,c))throw fail('Ingresá con tu cuenta de Google para consultar la planilla.',401);
   if(body.operation==='logout'){res.setHeader('Set-Cookie',`${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);return send(200,{authenticated:false});}
   if(body.operation==='geolocateSellers'){
    if(Object.keys(body).some(k=>!['operation','sellerIds'].includes(k))||!Array.isArray(body.sellerIds)||body.sellerIds.length>5||body.sellerIds.some(id=>typeof id!=='string'||!id||id.length>200))throw fail('Solicitud de ubicación inválida.');
@@ -251,12 +251,17 @@ return async(req,res)=>{
 export {config as serverConfig,session as readSession,defaultGoogle as googleRequest};
 export function singleConsultant(env=process.env){
  const c=config(env);
+ const owner=env.AUTH_PRIMARY_EMAIL?.trim().toLowerCase();
+ if(owner&&c.allowed.includes(owner))return owner;
  if(c.allowed.length!==1)throw fail('Las funciones de un solo consultor requieren exactamente una cuenta autorizada.',503);
  return c.allowed[0];
 }
-export function requireConsultant(req,env=process.env){
+export function requireConsultant(req,env=process.env,{shared=false}={}){
  const c=config(env),owner=singleConsultant(env),identity=session(req.headers.cookie,c);
- if(loginRequired(env)){if(!identity||identity.email!==owner)throw fail('Ingresá con la cuenta autorizada.',401);}
+ if(loginRequired(env,c)){
+  if(!identity)throw fail('Ingresá con la cuenta autorizada.',401);
+  if(!shared&&identity.email!==owner)throw fail('Esta función está disponible para la cuenta principal.',403);
+ }
  else if(!configured(c))throw fail('Falta configurar la conexión compartida en Vercel.',503);
  if(req.method!=='GET'&&req.headers.origin!==c.origin)throw fail('Origen no autorizado.',403);
  return owner;
