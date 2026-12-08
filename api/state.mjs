@@ -7,7 +7,7 @@ export function createStateHandler({env=process.env,store=new NotificationStore(
  return async(req,res)=>{
   res.setHeader('Cache-Control','private, no-store');
   try{
-   const owner=requireConsultant(req,env);
+   const owner=requireConsultant(req,env,{shared:true});
    if(req.method!=='POST')return res.status(405).json({error:'Método no permitido.'});
    const b=typeof req.body==='string'?JSON.parse(req.body):req.body;
    if(!b||JSON.stringify(b).length>2100000)throw Error('Solicitud inválida.');
