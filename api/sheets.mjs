@@ -30,6 +30,13 @@ function columnLetter(column){
  for(let index=column+1;index>0;index=Math.floor((index-1)/26))label=String.fromCharCode(65+(index-1)%26)+label;
  return label;
 }
+const visitCalendar = new Intl.DateTimeFormat('en-GB',{
+ timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'
+});
+export function visitDateSerial(timestamp){
+ const [day,month,year]=visitCalendar.format(timestamp).split('/').map(Number);
+ return (Date.UTC(year,month-1,day)-Date.UTC(1899,11,30))/86400000;
+}
 export function sellerCellValue(column,value){return column>=7&&value.startsWith('=')?{formulaValue:value}:{stringValue:value};}
 function config(env){return {source:alternateSource(env),email:env.GOOGLE_SERVICE_ACCOUNT_EMAIL,key:env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.replace(/\\n/g,'\n'),secret:env.AUTH_SECRET,client:env.AUTH_GOOGLE_ID||CLIENT,origin:env.APP_ORIGIN||'https://consultor-app.vercel.app',allowed:(env.AUTH_ALLOWED_EMAILS||'eveleytes@gmail.com').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean)};}
 function alternateSource(env){
@@ -101,11 +108,12 @@ export function createHandler({env=process.env,verifyIdentity=defaultIdentity,go
 const readValues=async(c,range,render='FORMATTED_VALUE')=>{const data=await googleRequest(c,'/values:batchGetByDataFilter',{dataFilters:[{gridRange:range}],majorDimension:'ROWS',valueRenderOption:render},'read');return data.valueRanges?.[0]?.valueRange?.values||[];};
 const rawCell=async(c,row,column)=>String((await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:row,endRowIndex:row+1,startColumnIndex:column,endColumnIndex:column+1},'FORMULA'))[0]?.[0]??'');
 const cellDetails=async(c,row,column)=>{
- const path='?ranges='+encodeURIComponent("'Base Consultor App'!"+columnLetter(column)+(row+1))+'&includeGridData=true&fields=sheets(data(rowData(values(userEnteredValue))))';
+ const path='?ranges='+encodeURIComponent("'Base Consultor App'!"+columnLetter(column)+(row+1))+'&includeGridData=true&fields=sheets(data(rowData(values(userEnteredValue,userEnteredFormat(numberFormat)))))';
  const data=await googleRequest(c,path,null,'read');
- const entered=data.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values?.[0]?.userEnteredValue;
+ const cell=data.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values?.[0];
+ const entered=cell?.userEnteredValue;
  if(!data.sheets)throw fail('No se pudo comprobar si la celda contiene una fórmula. No se modificó la planilla.',502);
- return {value:String(entered?.formulaValue??entered?.stringValue??entered?.numberValue??entered?.boolValue??''),hasFormula:typeof entered?.formulaValue==='string'};
+ return {value:String(entered?.formulaValue??entered?.stringValue??entered?.numberValue??entered?.boolValue??''),hasFormula:typeof entered?.formulaValue==='string',...(typeof entered?.numberValue==='number'&&{dateFormat:cell.userEnteredFormat?.numberFormat?.type==='DATE'})};
 };
 const proof=(c,payload)=>{const data=b64(JSON.stringify(payload));return data+'.'+createHmac('sha256',c.secret||c.key).update(data).digest('base64url');};
 const checkProof=(c,token,payload)=>{try{const [data,signature]=String(token||'').split('.'),decoded=JSON.parse(Buffer.from(data,'base64url'));return decoded.exp>Date.now()&&proof(c,decoded)===data+'.'+signature&&Object.entries(payload).every(([k,v])=>decoded[k]===v);}catch{return false;}};
@@ -179,7 +187,7 @@ return async(req,res)=>{
    if(typeof sellerId!=='string'||!sellerId||sellerId.length>200)throw fail('Comercio inválido.');
    if(visit){
     if(Object.keys(body).some(k=>!['operation','sellerId','clickedAt'].includes(k))||!Number.isSafeInteger(body.clickedAt)||Math.abs(Date.now()-body.clickedAt)>300000)throw fail('La fecha de la visita no es válida.');
-    value=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(body.clickedAt);
+    value=String(visitDateSerial(body.clickedAt));
    }else if(Object.keys(body).some(k=>!['operation','sellerId','column','value','expected','header','formulaApproval'].includes(k))||!Number.isInteger(column)||column<0||column>14||typeof value!=='string'||value.length>10000||typeof expected!=='string'||typeof header!=='string')throw fail('Solo se editan celdas de A a O.');
    if(c.source){
     const meta=await googleRequest(c,META,undefined,'read');
@@ -191,7 +199,7 @@ return async(req,res)=>{
     const read=()=>readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0});
     const rows=await read();const {id:idColumn,e:emailColumn}=portfolio.mapPortfolioHeaders(rows[0]||[]);
     if(visit){
-     const columns=(rows[0]||[]).flatMap((title,i)=>portfolio.normalizeAnswer(title)==='visita presencial'?[i]:[]);
+     const columns=(rows[0]||[]).flatMap((title,i)=>portfolio.normalizeAnswer(title).replace(/\s+/g,' ')==='visita presencial'?[i]:[]);
      if(columns.length!==1)throw fail('Debe haber una única columna «Visita presencial» en Base Consultor App.',409);
      column=columns[0];
     }else if(idColumn<15||emailColumn!==0||String(rows[0]?.[column]??'')!==header)throw fail('Cambió la estructura de BaseApp. Actualizá antes de guardar.',409);
@@ -200,14 +208,20 @@ return async(req,res)=>{
     const {index}=matches[0],original=await cellDetails(c,index,column);
     if(!visit&&original.value!==expected)throw fail('Este dato cambió en Sheets u otro dispositivo. Cerrá la edición y revisá el valor actualizado.',409);
     if(column===0&&(!value.trim()||rows.some((r,i)=>i>0&&i!==index&&String(r[0]??'').trim().toLowerCase()===value.trim().toLowerCase())))throw fail('El mail es obligatorio y no puede repetirse.');
-    if(value===original.value){confirmed=true;return send(200,{saved:true});}
+    if(value===original.value&&(!visit||original.dateFormat)){confirmed=true;return send(200,{saved:true});}
     if(!visit&&original.hasFormula&&!checkProof(c,body.formulaApproval,{sellerId,column,expected,value,header,step:2}))throw fail('El campo contiene una fórmula. Se requieren ambas confirmaciones antes de reemplazarla o eliminarla.',409);
     if(!await lock('mark',owner))throw fail('Venció la protección del guardado. No se modificó la planilla.',409);writing=true;
     generation++;snapshot=null;snapshotAt=0;snapshotPending=null;
-    try{await googleRequest(c,':batchUpdate',{requests:[{updateCells:{range:{sheetId:c.source?.portfolioId??192864634,startRowIndex:index,endRowIndex:index+1,startColumnIndex:column,endColumnIndex:column+1},rows:[{values:[{userEnteredValue:sellerCellValue(column,value)}]}],fields:'userEnteredValue'}}]},'write');}
+    const cell=visit?{
+    userEnteredValue:{numberValue:Number(value)},
+    userEnteredFormat:{numberFormat:{type:'DATE',pattern:'dd/mm/yyyy'}}
+   }:{userEnteredValue:sellerCellValue(column,value)};
+   const fields=visit?'userEnteredValue,userEnteredFormat.numberFormat':'userEnteredValue';
+   try{await googleRequest(c,':batchUpdate',{requests:[{updateCells:{range:{sheetId:c.source?.portfolioId??192864634,startRowIndex:index,endRowIndex:index+1,startColumnIndex:column,endColumnIndex:column+1},rows:[{values:[cell]}],fields}}]},'write');}
     catch(error){if([400,401,403,404].includes(error.response?.status))confirmed=true;throw fail('No se pudo confirmar el guardado en Google. Revisá BaseApp antes de volver a guardar.',502);}
-    const after=await read();const verified=column===0||sellerMatches(after,sellerId).some(match=>match.index===index);
-    if(!verified||await rawCell(c,index,column)!==value)throw fail('Google recibió el cambio, pero el dato volvió a cambiar. Revisá BaseApp antes de reintentar.',409);
+    const [after,savedValue]=await Promise.all([column===0?null:read(),rawCell(c,index,column)]);
+    const verified=column===0||sellerMatches(after,sellerId).some(match=>match.index===index);
+    if(!verified||savedValue!==value)throw fail('Google recibió el cambio, pero el dato volvió a cambiar. Revisá BaseApp antes de reintentar.',409);
     confirmed=true;return send(200,{saved:true});
    }finally{if(!writing||confirmed){if(!await lock('release',owner))throw fail('El dato se guardó, pero no se pudo cerrar la protección. Revisá antes de reintentar.',503);}}
   }
