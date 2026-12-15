@@ -11,6 +11,7 @@ for(const match of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)){
 for(const args of [
  ['tests/resource-usage.test.cjs'],
  ['tests/map-viewport.test.cjs'],
+ ['tests/seller-list-full-portfolio.test.cjs'],
  ['--test','tests/visit-visualization.test.mjs','tests/day-clock.test.mjs','tests/bobbins.test.mjs'],
  ['tests/survey-age-filters.test.cjs'],
  ['tests/navigation-actions-regression.test.cjs']
