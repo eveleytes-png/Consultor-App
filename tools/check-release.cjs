@@ -9,6 +9,7 @@ for(const match of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)){
  if(!fs.existsSync(path.join(dist,src)))throw Error('Falta un script de la aplicación: '+src);
 }
 for(const args of [
+ ['tests/resource-usage.test.cjs'],
  ['tests/map-viewport.test.cjs'],
  ['--test','tests/visit-visualization.test.mjs','tests/day-clock.test.mjs','tests/bobbins.test.mjs'],
  ['tests/survey-age-filters.test.cjs'],

@@ -46,7 +46,7 @@
   const body=dialog.querySelector('#portfolio-review');
   const order=['remove','add'],labels={remove:'Eliminar sellers',add:'Agregar sellers',finish:'Revisar y registrar'};
   const selected={add:new Set(),remove:new Set()};
-  let state=initial,stage='intro',authenticating=false,lastFingerprint='',registeredChanges=false;
+  let state=initial,stage='intro',authenticating=false,lastFingerprint='';
   const items=kind=>state.removalOnly&&kind==='add'?[]:(state.changes||[]).filter(c=>c.kind===kind&&c.applicable);
   const picked=kind=>items(kind).filter(c=>selected[kind].has(c.id));
   const steps=()=>[...order.filter(kind=>items(kind).length),'finish'];
@@ -141,13 +141,13 @@
       next=await call('applyPortfolioChanges',{kind,ids:[change.id],...(kind==='remove'?{confirmedAt}:{})});
       if(next.reviewError){errors.push(next.reviewError);return;}
       const outcome=next.results?.find(item=>item.id===change.id);
-      if(outcome?.applied){counts[kind]++;selected[kind].delete(change.id);}
+      if(outcome?.applied){counts[kind]++;selected[kind].delete(change.id);if(kind==='remove')window.SheetsApp?.removeReconciledSellers([change.id],next.sheetRevision);else window.SheetsApp?.addReconciledSeller(outcome.portfolioRow);}
       else errors.push(change.name+': '+(outcome?.error||'No se pudo verificar el registro.'));
      }
     }
    }catch(error){errors.push(error.message);}
    finally{
-    reviewBusy=false;body.inert=false;registeredChanges=!!(counts.remove||counts.add);dialog.close();
+    reviewBusy=false;body.inert=false;dialog.close();
     const summary=[];
     if(counts.add)summary.push(counts.add===1?'Se agregó 1 comercio.':'Se agregaron '+counts.add+' comercios.');
     if(counts.remove)summary.push((counts.remove===1?'Se archivó y quitó 1 comercio':'Se archivaron y quitaron '+counts.remove+' comercios')+' de la cartera activa.');
@@ -200,7 +200,6 @@
    if(authenticating||!reviewRoute())return;
    const url=new URL(location.href);url.searchParams.delete('notificaciones');url.searchParams.set('pantalla','sellers');
    history.replaceState(history.state,'',url);
-   window.SheetsApp?.refreshRemote(registeredChanges);
   });
  }
  async function call(operation,data={}){

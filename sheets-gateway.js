@@ -11,7 +11,7 @@ class SheetsGateway{
  async serverOperation(body){if(!this.server)throw Error('Ingresá a la conexión compartida para guardar.');const response=await this.request('/api/sheets',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:this.controller.signal});const data=await response.json();if(!response.ok)throw Object.assign(Error(data.error||'No se pudo completar la operación.'),{status:response.status});return data;}
  snapshot(fresh=false){return this.serverOperation({operation:'snapshot',fresh});}
  editSeller(change){return this.serverOperation({operation:'editSeller',...change});}
- geolocateSellers(sellerIds){return this.serverOperation({operation:'geolocateSellers',sellerIds});}
+ geolocateSellers(targets){return this.serverOperation({operation:'geolocateSellers',targets});}
  formulaConsent(change,step,token){return this.serverOperation({operation:'formulaConsent',...change,step,token});}
  sellerCell(sellerId,column){return this.serverOperation({operation:'sellerCell',sellerId,column});}
  async read(fileId,sheetId,headerOnly=false){this.assert(fileId,sheetId);const range={sheetId,startRowIndex:0,...(headerOnly?{endRowIndex:1}:{})};const result=await this.api('/values:batchGetByDataFilter',{dataFilters:[{gridRange:range}],majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'});return result.valueRanges?.[0]?.valueRange?.values||[];}

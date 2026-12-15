@@ -17,7 +17,8 @@
     }
     validate(row){if(!row||!Number.isInteger(row.revision)||!Array.isArray(row.sellers)||!sections.every(k=>Array.isArray(row.data?.[k])))throw Error('La base compartida no tiene un formato compatible.');return row;}
     async read(){const rows=await this.call('consultor_shared_state?id=eq.demo&select=revision,sellers,data');return this.validate(rows[0]);}
-    async changed(){const rows=await this.call('consultor_shared_state?id=eq.demo&select=revision');return rows[0]?.revision!==this.revision;}
+    async readRevision(){const rows=await this.call('consultor_shared_state?id=eq.demo&select=revision');return rows[0]?.revision;}
+    async changed(){return (await this.readRevision())!==this.revision;}
     async save(data){if(this.revision===null)throw Error('Actualizá los datos antes de guardar.');const row=this.validate(await this.call('rpc/consultor_save_demo',{method:'POST',body:JSON.stringify({expected_revision:this.revision,new_data:Object.fromEntries(sections.map(k=>[k,data[k]]))})}));this.revision=row.revision;return row;}
   }
   root.SupabaseStore=SupabaseStore;

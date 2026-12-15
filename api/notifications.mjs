@@ -1,3 +1,4 @@
+import {markSheetsChanged} from '../lib/notification-store.mjs';
 import {requireConsultant,singleConsultant,readSession,serverConfig} from './sheets.mjs';
 import {sharedArchiveTitle} from '../lib/portfolio-workflow.mjs';
 import {NotificationService,safeEqual} from '../lib/notification-service.mjs';
@@ -20,14 +21,15 @@ export function createNotificationHandler({env=process.env,service=new Notificat
    if(env.CONSULTOR_SHEET_SOURCE){
     if(!privateSession)return res.status(401).json({error:'Ingresá con tu cuenta de Google.'});
     const key=owner+'#portfolio#'+serverConfig(env).source.fileId;
-    let results;
+    let results,sheetRevision;
     if(req.method==='POST'&&b?.operation==='review')await service.reviewChanges(key);
     else if(req.method==='POST'&&b?.operation==='applyPortfolioChanges'&&b.kind==='remove'){
      results=await service.workflow.apply(key,b.kind,b.ids,b.confirmedAt);
+     if(results.some(result=>result.applied))sheetRevision=await markSheetsChanged(env,owner,serverConfig(env).source.fileId);
     }else if(req.method!=='GET')return res.status(409).json({error:'El registro de altas y los correos siguen pausados.'});
     const result=await service.status(key,true);
     return res.status(200).json({...result,registrationEnabled:service.workflow.enabled,writesEnabled:service.workflow.enabled,
-     removalOnly:true,archiveTitle:sharedArchiveTitle,...(results&&{results})});
+     removalOnly:true,archiveTitle:sharedArchiveTitle,...(results&&{results,sheetRevision})});
    }
    if(req.method==='GET')return res.status(200).json(await service.status(owner,privateSession));
    if(req.method!=='POST')return res.status(405).json({error:'Método no permitido.'});
