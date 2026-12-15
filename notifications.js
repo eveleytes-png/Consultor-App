@@ -46,8 +46,8 @@
   const body=dialog.querySelector('#portfolio-review');
   const order=['remove','add'],labels={remove:'Eliminar sellers',add:'Agregar sellers',finish:'Revisar y registrar'};
   const selected={add:new Set(),remove:new Set()};
-  let state=initial,stage='intro',authenticating=false,lastFingerprint='';
-  const items=kind=>(state.changes||[]).filter(c=>c.kind===kind&&c.applicable);
+  let state=initial,stage='intro',authenticating=false,lastFingerprint='',registeredChanges=false;
+  const items=kind=>state.removalOnly&&kind==='add'?[]:(state.changes||[]).filter(c=>c.kind===kind&&c.applicable);
   const picked=kind=>items(kind).filter(c=>selected[kind].has(c.id));
   const steps=()=>[...order.filter(kind=>items(kind).length),'finish'];
   const button=(text,action,style='secondary',disabled=false)=>
@@ -68,25 +68,25 @@
     '<p class="planilla-description">Revisá Base importada y usá «Conciliar sellers» en Mi cartera para volver a intentar.</p>')+footer(close);
    if(!removals&&!additions){
     return state.reviewReady?
-     '<section class="planilla-content portfolio-reconciliation-empty"><span aria-hidden="true">✓</span><h3>Las planillas están conciliadas</h3><p class="planilla-description">No hay comercios para agregar ni eliminar de Base Consultor App.</p></section>'+footer(close):
+     '<section class="planilla-content portfolio-reconciliation-empty"><span aria-hidden="true">✓</span><h3>'+(state.removalOnly?'No hay bajas para registrar':'Las planillas están conciliadas')+'</h3><p class="planilla-description">'+(state.removalOnly?'No hay bajas pendientes en Base Consultor App.':'No hay comercios para agregar ni eliminar de Base Consultor App.')+'</p></section>'+footer(close):
      panel('Conciliá las planillas','Usá «Conciliar sellers» en Mi cartera para buscar cambios pendientes.')+footer(close);
    }
    const count=(kind,label,value)=>'<div class="portfolio-count-'+kind+'"><dt>'+label+'</dt><dd>'+value+' <span>'+ (value===1?'seller':'sellers')+'</span></dd></div>';
-   const counts='<dl class="planilla-review portfolio-counts">'+count('remove','Para eliminar',removals)+count('add','Para agregar',additions)+'</dl>';
+   const counts='<dl class="planilla-review portfolio-counts">'+count('remove','Para eliminar',removals)+ (state.removalOnly?'':count('add','Para agregar',additions))+'</dl>';
    return progress()+panel('Hay cambios pendientes','Revisá las diferencias entre tu Base importada y la Base Consultor App antes de continuar.',counts)+footer(close,button('Comenzar conciliación <span aria-hidden="true">→</span>','start','primary'));
   }
   function selectStep(){
    const changes=items(stage),chosen=selected[stage];
    const list='<div class="planilla-columns">'+changes.map(change=>'<label><input type="checkbox" data-choice="'+escapeHtml(change.id)+'"'+
     (chosen.has(change.id)?' checked':'')+'><span>'+escapeHtml(change.name)+'</span></label>').join('')+'</div>';
-   const description=stage==='remove'?'Tildá los comercios que querés archivar en ComerciosEliminados y quitar de Base Consultor App.':
+   const description=stage==='remove'?'Tildá los comercios que querés archivar en '+escapeHtml(state.archiveTitle||'ComerciosEliminados')+' y quitar de Base Consultor App.':
     'Tildá los comercios que querés incorporar a Base Consultor App.';
    const count='<p class="planilla-count" data-selected-count></p>';
    return progress()+panel(labels[stage],description,count+button('Seleccionar todos','toggle')+list)+footer(button('Volver','back'),button('Continuar','next','primary'));
   }
   function finish(){
    const total=order.reduce((count,kind)=>count+picked(kind).length,0);
-   const lists=order.map(kind=>{
+   const lists=order.filter(kind=>!state.removalOnly||kind==='remove').map(kind=>{
     const choices=picked(kind);
     return '<div><dt>'+labels[kind]+'</dt><dd>'+choices.length+'</dd></div>';
    }).join('');
@@ -119,7 +119,7 @@
    syncSelection();
   }
   function paint(next){
-   const fingerprint=JSON.stringify([next.canReview,next.writesEnabled,next.reviewReady,next.reviewError,next.automaticStatus,next.changes]);
+   const fingerprint=JSON.stringify([next.canReview,next.writesEnabled,next.removalOnly,next.archiveTitle,next.reviewReady,next.reviewError,next.automaticStatus,next.changes]);
    state=next;
    if(fingerprint===lastFingerprint)return;
    lastFingerprint=fingerprint;
@@ -147,10 +147,10 @@
     }
    }catch(error){errors.push(error.message);}
    finally{
-    reviewBusy=false;body.inert=false;dialog.close();
+    reviewBusy=false;body.inert=false;registeredChanges=!!(counts.remove||counts.add);dialog.close();
     const summary=[];
     if(counts.add)summary.push(counts.add===1?'Se agregó 1 comercio.':'Se agregaron '+counts.add+' comercios.');
-    if(counts.remove)summary.push(counts.remove===1?'Se eliminó 1 comercio.':'Se eliminaron '+counts.remove+' comercios.');
+    if(counts.remove)summary.push((counts.remove===1?'Se archivó y quitó 1 comercio':'Se archivaron y quitaron '+counts.remove+' comercios')+' de la cartera activa.');
     showOpNotice([...summary,...errors].join(' '),{title:errors.length?'No se completó la conciliación':'Registro finalizado',error:!!errors.length});
    }
   }
@@ -200,7 +200,7 @@
    if(authenticating||!reviewRoute())return;
    const url=new URL(location.href);url.searchParams.delete('notificaciones');url.searchParams.set('pantalla','sellers');
    history.replaceState(history.state,'',url);
-   window.SheetsApp?.refreshRemote();
+   window.SheetsApp?.refreshRemote(registeredChanges);
   });
  }
  async function call(operation,data={}){
