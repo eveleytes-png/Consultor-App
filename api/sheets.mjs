@@ -1,3 +1,4 @@
+import {markSheetsChanged} from '../lib/notification-store.mjs';
 /* Shared server connection, like MisionesMP. Never expose service credentials. */
 import {createHmac,timingSafeEqual,randomUUID} from 'node:crypto';
 import {createGeocoder,coordinates,addressColumn} from '../lib/geolocation.mjs';
@@ -88,7 +89,7 @@ export async function readOnlyValues(tabs,body,request){
    let column='',index=r.startColumnIndex+1;
    while(index>0){index--;column=String.fromCharCode(65+index%26)+column;index=Math.floor(index/26);}
    range+='!'+column+(r.startRowIndex+1);
-  }else if(r.endRowIndex===1){range+='!1:1';}
+  }else if(r.endRowIndex!==undefined){range+='!'+(r.startRowIndex+1)+':'+r.endRowIndex;}
   params.append('ranges',range);
  }
  const result=await request('/values:batchGet?'+params);
@@ -104,7 +105,7 @@ async function defaultGoogle(c,path,body,mode){
  if(c.source&&path==='/values:batchGetByDataFilter')return readOnlyValues(c.source.tabs,body,request);
  return request(path,body);
 }
-export function createHandler({env=process.env,verifyIdentity=defaultIdentity,googleRequest=defaultGoogle,lock=sheetLock,geocode=createGeocoder({env})}={}){let snapshot=null,snapshotAt=0,snapshotPending=null,generation=0;
+export function createHandler({env=process.env,verifyIdentity=defaultIdentity,googleRequest=defaultGoogle,lock=sheetLock,geocode=createGeocoder({env}),markChanged=markSheetsChanged}={}){let snapshot=null,snapshotAt=0,snapshotPending=null,generation=0;
 const readValues=async(c,range,render='FORMATTED_VALUE')=>{const data=await googleRequest(c,'/values:batchGetByDataFilter',{dataFilters:[{gridRange:range}],majorDimension:'ROWS',valueRenderOption:render},'read');return data.valueRanges?.[0]?.valueRange?.values||[];};
 const rawCell=async(c,row,column)=>String((await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:row,endRowIndex:row+1,startColumnIndex:column,endColumnIndex:column+1},'FORMULA'))[0]?.[0]??'');
 const cellDetails=async(c,row,column)=>{
@@ -137,13 +138,20 @@ return async(req,res)=>{
   if(loginRequired(env,c)&&!session(req.headers.cookie,c))throw fail('Ingresá con tu cuenta de Google para consultar la planilla.',401);
   if(body.operation==='logout'){res.setHeader('Set-Cookie',`${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);return send(200,{authenticated:false});}
   if(body.operation==='geolocateSellers'){
-   if(Object.keys(body).some(k=>!['operation','sellerIds'].includes(k))||!Array.isArray(body.sellerIds)||body.sellerIds.length>5||body.sellerIds.some(id=>typeof id!=='string'||!id||id.length>200))throw fail('Solicitud de ubicación inválida.');
-   const rows=await readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:0}),headers=rows[0]||[],col=addressColumn(headers),latcol=headers.findIndex(h=>/^lat(?:log|long)$/i.test(String(h).trim()));
-   const results=[];
-   for(const id of body.sellerIds){const matches=sellerMatches(rows,id);if(matches.length!==1){results.push({sellerId:id,address:'',status:'unresolved',coordinates:null});continue;}
-    const {row}=matches[0],address=String(row[col]??''),latLong=String(row[latcol]??'').trim();
-    results.push({sellerId:id,address,...(latcol<0||latLong?{status:coordinates(latLong)?'primary':'unresolved',coordinates:null}:await geocode(address))});
-   }
+   const targets=body.targets,sheetId=c.source?.portfolioId??192864634;
+   if(Object.keys(body).some(k=>!['operation','targets'].includes(k))||!Array.isArray(targets)||!targets.length||targets.length>5||
+      targets.some(t=>!t||typeof t.id!=='string'||!t.id||t.id.length>200||!Number.isInteger(t.row)||t.row<1||t.row>100000))throw fail('Solicitud de ubicación inválida.');
+   const dataFilters=[0,...targets.map(t=>t.row)].map(row=>({gridRange:{sheetId,startRowIndex:row,endRowIndex:row+1}}));
+   const data=await googleRequest(c,'/values:batchGetByDataFilter',{dataFilters,majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'},'read');
+   const values=data.valueRanges?.map(r=>r.valueRange?.values?.[0]||[])||[];
+   const headers=values[0]||[],addressIndex=addressColumn(headers),latIndex=headers.findIndex(h=>/^lat(?:log|long)$/i.test(String(h).trim()));
+   const results=await Promise.all(targets.map(async({id,row},i)=>{
+    const candidate=values[i+1]||[];
+    if(sellerMatches([headers,candidate],id).length!==1)return {sellerId:id,address:'',status:'unavailable',coordinates:null};
+    const address=String(candidate[addressIndex]??''),lat=String(candidate[latIndex]??'').trim();
+    const location=latIndex<0||lat?{status:coordinates(lat)?'primary':'unresolved',coordinates:null}:await geocode(address);
+    return {sellerId:id,address,...location};
+   }));
    return send(200,{results});
   }
   if(body.operation==='formulaConsent'){
@@ -208,7 +216,7 @@ return async(req,res)=>{
     const {index}=matches[0],original=await cellDetails(c,index,column);
     if(!visit&&original.value!==expected)throw fail('Este dato cambió en Sheets u otro dispositivo. Cerrá la edición y revisá el valor actualizado.',409);
     if(column===0&&(!value.trim()||rows.some((r,i)=>i>0&&i!==index&&String(r[0]??'').trim().toLowerCase()===value.trim().toLowerCase())))throw fail('El mail es obligatorio y no puede repetirse.');
-    if(value===original.value&&(!visit||original.dateFormat)){confirmed=true;return send(200,{saved:true});}
+    if(value===original.value&&(!visit||original.dateFormat)){confirmed=true;return send(200,{saved:true,row:matches[0].row});}
     if(!visit&&original.hasFormula&&!checkProof(c,body.formulaApproval,{sellerId,column,expected,value,header,step:2}))throw fail('El campo contiene una fórmula. Se requieren ambas confirmaciones antes de reemplazarla o eliminarla.',409);
     if(!await lock('mark',owner))throw fail('Venció la protección del guardado. No se modificó la planilla.',409);writing=true;
     generation++;snapshot=null;snapshotAt=0;snapshotPending=null;
@@ -219,10 +227,15 @@ return async(req,res)=>{
    const fields=visit?'userEnteredValue,userEnteredFormat.numberFormat':'userEnteredValue';
    try{await googleRequest(c,':batchUpdate',{requests:[{updateCells:{range:{sheetId:c.source?.portfolioId??192864634,startRowIndex:index,endRowIndex:index+1,startColumnIndex:column,endColumnIndex:column+1},rows:[{values:[cell]}],fields}}]},'write');}
     catch(error){if([400,401,403,404].includes(error.response?.status))confirmed=true;throw fail('No se pudo confirmar el guardado en Google. Revisá BaseApp antes de volver a guardar.',502);}
-    const [after,savedValue]=await Promise.all([column===0?null:read(),rawCell(c,index,column)]);
-    const verified=column===0||sellerMatches(after,sellerId).some(match=>match.index===index);
+    const [[row],savedValue]=await Promise.all([
+     readValues(c,{sheetId:c.source?.portfolioId??192864634,startRowIndex:index,endRowIndex:index+1}),
+     rawCell(c,index,column)
+    ]);
+    const verified=row&&(column===0?String(row[0]??'').trim().toLowerCase()===value.trim().toLowerCase():sellerMatches([rows[0],row],sellerId).length===1);
     if(!verified||savedValue!==value)throw fail('Google recibió el cambio, pero el dato volvió a cambiar. Revisá BaseApp antes de reintentar.',409);
-    confirmed=true;return send(200,{saved:true});
+    confirmed=true;
+    const sheetRevision=c.source?await markChanged(env,singleConsultant(env),c.source.fileId):null;
+    return send(200,{saved:true,row,sheetRevision});
    }finally{if(!writing||confirmed){if(!await lock('release',owner))throw fail('El dato se guardó, pero no se pudo cerrar la protección. Revisá antes de reintentar.',503);}}
   }
   if(body.operation==='snapshot'){
@@ -254,6 +267,7 @@ return async(req,res)=>{
   }
   if(body.path===META&&c.source&&data.spreadsheetId!==c.source.fileId)throw fail('No se pudo verificar la planilla nueva.',502);
   if(body.path===META){data={...data,sheets:(data.sheets||[]).filter(s=>Object.hasOwn(tabs,s.properties?.sheetId))};for(const [id,title] of Object.entries(tabs))if(!data.sheets.some(s=>s.properties.sheetId===Number(id)&&s.properties.title===title))throw fail('Cambió el nombre o ID de una pestaña configurada.',409);}
+  if(mode==='write'&&c.source)data={...data,sheetRevision:await markChanged(env,singleConsultant(env),c.source.fileId)};
   return send(200,data);
  }catch(error){
   if(error.response?.status===429){res.setHeader('Retry-After','60');return send(429,{error:'Google Sheets alcanzó el límite temporal de lecturas. Esperá un minuto antes de volver a intentar.'});}

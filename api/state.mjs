@@ -1,7 +1,7 @@
 import {requireConsultant,googleRequest,serverConfig} from './sheets.mjs';
 import visits from '../visit-visualization.js';
 import bobbins from '../bobbins.js';
-import {NotificationStore} from '../lib/notification-store.mjs';
+import {NotificationStore,workspaceKey} from '../lib/notification-store.mjs';
 import {validateUserProfile} from '../lib/profile-settings.mjs';
 export function createStateHandler({env=process.env,store=new NotificationStore(env),google=googleRequest}={}){
  return async(req,res)=>{
@@ -48,12 +48,13 @@ export function createStateHandler({env=process.env,store=new NotificationStore(
    const reads=['consultor_shared_state?id=eq.demo&select=revision,sellers,data','consultor_shared_state?id=eq.demo&select=revision'];
    const workspacePreference=b.path==='rpc/consultor_update_details'&&['card','detailColumns','actionColumns'].includes(b.data?.change?.kind);
    if(config.source&&(reads.includes(b.path)||b.path==='rpc/consultor_save_demo'||workspacePreference)){
-    const key=owner+'#workspace#'+config.source.fileId;
+    const key=workspaceKey(owner,config.source.fileId);
     const sections=['activities','actions','assignments'];
     const workspace=state=>state.workspace||{revision:0,sellers:[],data:{activities:[],actions:[],assignments:[],links:[],equipment:[]}};
     if(b.method==='GET'&&reads.includes(b.path)){
-     const row=workspace((await store.read(key)).state);
-     return res.status(200).json([b.path===reads[0]?row:{revision:row.revision}]);
+     if(b.path===reads[1])return res.status(200).json([{revision:await store.revision(key)}]);
+     const {revision,state}=await store.read(key);
+     return res.status(200).json([{...workspace(state),pollRevision:revision??-1,sheetRevision:state.sheetRevision||0}]);
     }
     const {expected_revision:revision,new_data:data,change}=b.data||{};
     if(b.method!=='POST'||!Number.isSafeInteger(revision)||(!workspacePreference&&!sections.every(section=>Array.isArray(data?.[section]))))throw Error('Solicitud inválida.');
