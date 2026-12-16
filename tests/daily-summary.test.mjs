@@ -28,11 +28,11 @@ test('Contenido, enlaces y persistencia de cambios suministrados',()=>{
   for(const date of ['2026-10-21','2026-10-22']){
     const summary=build(rows(60),{changes,now:new Date(date+'T15:00:00Z')});
     const text=composeDailyText(summary,'https://example.com');
-    assert.ok(text.includes('2 comercios para agregar y 3 para eliminar'));
-    assert.ok(text.indexOf('ESTADO DE TU CARTERA')<text.indexOf('PRIORIDAD:'));
+    assert.ok(text.includes('Se detectaron cambios en tu cartera.'));
+    assert.ok(text.indexOf('ESTADO DE TU CARTERA')<text.indexOf('CAMBIOS EN TU CARTERA'));
     assert.ok(text.includes('?pantalla=sellers&cartera=sin-aceptacion'));assert.ok(text.includes('?pantalla=agenda'));
   }
-  assert.ok(!composeDailyText(build([]),'https://example.com').includes('PRIORIDAD:'));
+  assert.match(composeDailyText(build([]),'https://example.com'),/No se detectaron cambios en tu cartera/);
   assert.deepEqual(changes,{additions:2,removals:3});
 });
 test('Rechaza datos desconocidos y orígenes con credenciales',()=>{

@@ -56,12 +56,12 @@ test('La tarea antigua no consulta el estado ni compara las planillas',async()=>
 test('Una importación inválida conserva los pendientes y permite un solo resumen con el último estado',async()=>{
  const x=setup();
  x.setImported([['Mail','Cust_id comercio','Nombre del comercio'],['new@example.com','2','Nuevo comercio']]);
- await x.service.reviewChanges(owner);
- const previous=structuredClone(x.store.state.pendingChanges);
+ await x.service.checkPortfolioChanges(owner);
+ const previous=x.store.state.hasPortfolioChanges;
  x.setImported([]);
  await x.service.run(version);
  await x.service.run(version);
- assert.deepEqual(x.store.state.pendingChanges,previous);
+ assert.equal(x.store.state.hasPortfolioChanges,previous);
  assert.equal(x.store.state.dailyRun.status,'failed');
  assert.equal(x.sent.length,1);
  assert.equal(x.comparisons(),2);
@@ -78,31 +78,20 @@ test('Sin configuración y antes de hora no envía',async()=>{
  const x=setup();x.store.state.emailVerified=false;delete x.store.state.telegramChat;await x.service.run(version);assert.equal(x.sent.length,0);
  x.store.state.emailVerified=true;x.store.state.time='20:00';await x.service.run(version);assert.equal(x.sent.length,0);
 });
-test('Las diferencias persisten al revisar y sus detalles requieren sesión',async()=>{
- const x=setup(),owner='owner@example.com';
- const headers=['Mail','Cust_id comercio','Nombre del comercio','Aceptación','Encuesta valida','Blindaje'];
- x.setImported([headers,['different@example.com','1','Mismo ID','Si','No',''],['new@example.com','2','Nuevo','No','','']]);
- await x.service.reviewChanges(owner);
- assert.deepEqual(x.store.state.pendingChanges.map(c=>[c.kind,c.id]),[['add','id:2']]);
- assert.deepEqual((await x.service.status(owner)).changes,[]);
- assert.equal((await x.service.status(owner,true)).changes.length,1);
- x.setImported([headers,['m@example.com','1','Mismo ID','Si','No','']]);
- await x.service.reviewChanges(owner);
- assert.equal(x.store.state.pendingChanges.length,1);
- assert.equal(x.store.state.pendingChanges[0].applicable,false);
-});
-test('La conciliación cuenta altas y bajas sin exponer comercios ni borrar pendientes ante una carga vacía',async()=>{
- const x=setup(),owner='owner@example.com';
+test('El correo informa diferencias, igualdad o verificación fallida sin ofrecer cambios en Sheets',async()=>{
+ const x=setup();
  const headers=['Mail','Cust_id comercio','Nombre del comercio','Aceptación','Encuesta valida','Blindaje'];
  x.setImported([headers,['new@example.com','2','Nombre confidencial','No','','']]);
- await x.service.reviewChanges(owner);
+ await x.service.checkPortfolioChanges(owner);
  const preview=await x.service.preview(owner,now);
- assert.match(preview,/Hay 1 comercio para agregar y 1 para eliminar/);
- assert.doesNotMatch(preview,/Nombre confidencial|new@example\.com|m@example\.com|id:2/);
+ assert.match(preview,/Se detectaron cambios en tu cartera/);
+ assert.doesNotMatch(preview,/Nombre confidencial|new@example\.com|notificaciones=cambios|para agregar|para eliminar/);
+ x.setImported([headers,['m@example.com','1','Comercio','Si','No','']]);
+ await x.service.checkPortfolioChanges(owner);
+ assert.match(await x.service.preview(owner,now),/No se detectaron cambios/);
  x.setImported([headers]);
- await assert.rejects(()=>x.service.reviewChanges(owner),/vacía o solo tiene encabezados/);
- assert.equal(x.store.state.pendingChanges.length,2);
- assert.match(x.store.state.portfolioReviewError,/vacía o solo tiene encabezados/);
+ await assert.rejects(()=>x.service.checkPortfolioChanges(owner),/vacía o solo tiene encabezados/);
+ assert.match(await x.service.preview(owner,now),/No se pudo verificar/);
 });
 test('Correo: código, caducidad lógica, límite de intentos y cambio de dirección',async()=>{
  const x=setup();x.store.state.emailVerified=false;await x.service.sendCode('owner@example.com');
@@ -152,11 +141,11 @@ test('Proveedor envía HTML opcional con texto alternativo y conserva Telegram',
 
 test('Prueba manual separada del diario, destinatario verificado y sin duplicar solicitud',async()=>{
  const x=setup(),before=structuredClone(x.store.state),id='12345678-1234-1234-1234-123456789abc';
- await x.service.reviewChanges(owner);const count=x.comparisons();
+ await x.service.checkPortfolioChanges(owner);const count=x.comparisons();
  const result=await x.service.sendTest('owner@example.com',id);assert.equal(x.comparisons(),count);assert.equal(result.status,'accepted');assert.equal(result.destination,before.email);assert.equal(x.sent.length,1);assert(x.sent[0][5].includes('<html'));assert.deepEqual(x.store.state.jobs,before.jobs);assert.equal(x.store.state.payloadDate,undefined);assert.equal(x.store.state.time,before.time);assert.equal(x.store.state.email,before.email);
  await assert.rejects(()=>x.service.sendTest('owner@example.com',id),/ya se solicitó/);assert.equal(x.sent.length,1);
  const pending=setup();pending.store.state.emailVerified=false;await assert.rejects(()=>pending.service.sendTest('owner@example.com',id),/Verificá/);assert.equal(pending.sent.length,0);
- const timeout=setup();await timeout.service.reviewChanges(owner);timeout.providers.email=async()=>{throw new ProviderError('uncertain');};await assert.rejects(()=>timeout.service.sendTest('owner@example.com',id),/No se pudo confirmar/);assert.equal(timeout.store.state.testDelivery.status,'uncertain');await assert.rejects(()=>timeout.service.sendTest('owner@example.com',id),/ya se solicitó/);
+ const timeout=setup();await timeout.service.checkPortfolioChanges(owner);timeout.providers.email=async()=>{throw new ProviderError('uncertain');};await assert.rejects(()=>timeout.service.sendTest('owner@example.com',id),/No se pudo confirmar/);assert.equal(timeout.store.state.testDelivery.status,'uncertain');await assert.rejects(()=>timeout.service.sendTest('owner@example.com',id),/ya se solicitó/);
 });
 
 test('Cambiar el horario invalida el trabajo anterior y los llamados tardíos',async()=>{
@@ -182,20 +171,41 @@ test('Cambiar el horario invalida el trabajo anterior y los llamados tardíos',a
  assert.equal((await x.service.status(owner,true)).automaticStatus,'completed');
 });
 
-test('Manual y automática comparten un bloqueo; estado y vista previa solo leen',async()=>{
+test('Estado y vista previa reutilizan el resultado de la revisión diaria',async()=>{
  const x=setup();
- const read=x.service.workflow.read.bind(x.service.workflow);
- let release,entered;
- const started=new Promise(resolve=>{entered=resolve;});
- const delayed=new Promise(resolve=>{release=resolve;});
- x.service.workflow.read=async()=>{entered();await delayed;return read();};
- const manual=x.service.reviewChanges(owner);
- await started;
- await assert.rejects(()=>x.service.reviewChanges(owner),e=>e.status===409);
- assert.deepEqual(await x.service.run(version),{skipped:true});
- release();await manual;
+ await x.service.run(version);
  assert.equal(x.comparisons(),1);
  await x.service.status(owner,true);
- await x.service.preview(owner);
+ await x.service.preview(owner,now);
  assert.equal(x.comparisons(),1);
+});
+
+test('La fuente compartida ejecuta el aviso diario con la agenda correcta',async()=>{
+ const x=setup();
+ x.service.env={...env,CONSULTOR_SHEET_SOURCE:JSON.stringify({fileId:'fixture',portfolioId:192864634,stockId:8,linksId:9})};
+ const read=x.store.read.bind(x.store);
+ x.store.read=async key=>key===owner+'#workspace#fixture'
+  ?{state:{workspace:{data:{activities:[{date:'2026-10-21',time:'11:00',description:'Visita de prueba'}]}}}}
+  :read(key);
+ const handler=createNotificationHandler({env:x.service.env,service:x.service});
+ const response={setHeader(){},status(code){this.code=code;return this;},json(data){return data;}};
+ const cron={method:'POST',query:{run:'daily'},headers:{authorization:'Bearer cron-secret'},body:{scheduleVersion:version}};
+ await handler(cron,response);
+ assert.equal(response.code,200);
+ assert.equal(x.comparisons(),1);
+ assert.equal(x.sent.length,1);
+ assert.match(x.sent[0][2],/No se detectaron cambios/);
+ assert.match(x.sent[0][2],/Visita de prueba/);
+ await handler(cron,response);
+ assert.equal(x.sent.length,1);
+});
+test('El endpoint anterior de conciliación no puede modificar Sheets',async()=>{
+ const x=setup();
+ const handler=createNotificationHandler({env:{...env,CONSULTOR_REQUIRE_LOGIN:'false',GOOGLE_SERVICE_ACCOUNT_EMAIL:'test',GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:'test'},service:x.service});
+ for(const operation of ['review','applyPortfolioChanges']){
+  const response={setHeader(){},status(code){this.code=code;return this;},json(data){return data;}};
+  await handler({method:'POST',headers:{origin:env.APP_ORIGIN},body:{operation,kind:'remove',ids:['id:1']}},response);
+  assert.equal(response.code,410);
+ }
+ assert.equal(x.comparisons(),0);
 });

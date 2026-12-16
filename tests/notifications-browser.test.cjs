@@ -28,16 +28,6 @@ const {chromium}=require('C:/Users/Evelin/.cache/codex-runtimes/codex-primary-ru
    calls.push(b||{view:u.searchParams.get('view')||'full'});
    if(b?.operation==='configure')Object.assign(settings,{enabled:b.enabled,time:b.time,email:b.email});
    if(b?.operation==='verifyEmail')settings.emailVerified=true;
-   if(b?.operation==='review'){
-    if(settings.invalidImport)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({importValidation:true,error:'Base importada está vacía o solo tiene encabezados.'})});
-    settings.automaticStatus='completed';
-   }
-   if(b?.operation==='applyPortfolioChanges'){
-    if(settings.rejectApply)return json({...settings,reviewError:'Base importada está vacía.',results:[]});
-    settings.changes=settings.changes.filter(change=>!b.ids.includes(change.id));
-    settings.needsAttention=settings.changes.length>0;
-    return json({...settings,results:b.ids.map(id=>({id,applied:true}))});
-   }
    return json(b?.operation==='preview'?{text:'Resumen de prueba'}:settings);
   }
   try{return await route.fulfill({path:path.join(root,u.pathname==='/'?'index.html':u.pathname)});}catch{return route.fulfill({status:404,body:''});}
@@ -61,64 +51,13 @@ const {chromium}=require('C:/Users/Evelin/.cache/codex-runtimes/codex-primary-ru
   authenticated=false;await page.goto('https://fixture.test/?pantalla=sellers&cartera=sin-aceptacion');await page.getByRole('button',{name:'Ingresar con Google'}).waitFor();
   assert.equal(await page.locator('.live-seller').count(),0);assert.ok(page.url().includes('cartera=sin-aceptacion'));
   authenticated=true;await page.reload();await page.locator('.live-seller').first().waitFor();assert.equal(await page.evaluate(()=>sellerFilters.accept),'no');
-  Object.assign(settings,{canReview:true,writesEnabled:false,reviewReady:true,needsAttention:true,automaticStatus:'missed',changes:[{id:'id:4',kind:'add',name:'Alta pendiente',applicable:true}]});
   calls.length=0;
-  await page.goto('https://fixture.test/?pantalla=sellers');
-  const manual=page.getByRole('button',{name:'Conciliar sellers'});
-  await manual.waitFor();
-  assert.equal(await page.locator('.workspace-notification').count(),0);
-  await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));});
-  assert.equal(calls.length,0);
   await page.goto('https://fixture.test/?pantalla=sellers&notificaciones=cambios');
-  const dialog=page.getByRole('dialog',{name:'Registrar modificación cartera'});
-  await dialog.getByRole('heading',{name:'Hay cambios pendientes'}).waitFor();
-  assert.equal(calls.filter(c=>c.operation==='review').length,0);
-  await dialog.getByRole('button',{name:'Cerrar',exact:true}).last().click();
-  await dialog.waitFor({state:'hidden'});
-  await manual.click();
-  await dialog.getByRole('heading',{name:'Hay cambios pendientes'}).waitFor();
-  assert.equal(calls.filter(c=>c.operation==='review').length,1);
-  await dialog.getByRole('button',{name:'Cerrar',exact:true}).last().click();
-  await dialog.waitFor({state:'hidden'});
-  settings.invalidImport=true;
-  await manual.click();
-  await dialog.getByRole('heading',{name:'Conciliación bloqueada'}).waitFor();
-  await dialog.locator('#portfolio-review').getByText('Base importada está vacía o solo tiene encabezados.').waitFor();
-  assert.equal(await dialog.getByRole('button',{name:'Comenzar conciliación'}).count(),0);
-  await dialog.getByRole('button',{name:'Cerrar',exact:true}).last().click();
-  await dialog.waitFor({state:'hidden'});
-  settings.invalidImport=false;
-  Object.assign(settings,{writesEnabled:true,changes:[{id:'id:5',kind:'remove',name:'Baja pendiente',applicable:true},...settings.changes]});
-  await manual.click();
-  await dialog.locator('.portfolio-count-remove').getByText('1 seller').waitFor();
-  const confirmRegistration=async()=>{
-   await dialog.getByRole('button',{name:'Comenzar conciliación'}).click();
-   await dialog.getByRole('checkbox').check();
-   await dialog.getByRole('button',{name:'Continuar'}).click();
-   if(await dialog.getByRole('checkbox').count()){
-    await dialog.getByRole('checkbox').check();
-    await dialog.getByRole('button',{name:'Continuar'}).click();
-   }
-   await dialog.getByRole('button',{name:'Registrar cambios'}).click();
-   await page.getByRole('dialog',{name:'Confirmar registro'}).getByRole('button',{name:'Confirmar',exact:true}).click();
-   await dialog.waitFor({state:'hidden'});
-  };
-  await confirmRegistration();
-  const toast=page.locator('.toast[data-operation-notice]');
-  await toast.getByText('Registro finalizado').waitFor();
-  assert.match(await toast.innerText(),/Se agregó 1 comercio\. Se eliminó 1 comercio\./);
-  assert.equal(await toast.evaluate(el=>getComputedStyle(el).fontSize),'14px');
-  await manual.click();
-  await dialog.getByRole('heading',{name:'Las planillas están conciliadas'}).waitFor();
-  await dialog.getByRole('button',{name:'Cerrar',exact:true}).last().click();
-  await dialog.waitFor({state:'hidden'});
-  Object.assign(settings,{rejectApply:true,needsAttention:true,changes:[{id:'id:6',kind:'remove',name:'Nueva baja',applicable:true}]});
-  await manual.click();
-  await dialog.getByRole('heading',{name:'Hay cambios pendientes'}).waitFor();
-  await confirmRegistration();
-  await toast.getByText('No se completó la conciliación').waitFor();
-  await toast.getByText('Base importada está vacía.').waitFor();
+  await page.locator('.live-seller').first().waitFor();
+  assert.equal(await page.getByRole('button',{name:'Conciliar sellers'}).count(),0);
+  assert.equal(await page.getByRole('dialog',{name:'Registrar modificación cartera'}).count(),0);
+  assert.equal(calls.length,0);
   assert.deepEqual(errors,[]);
-  console.log('PASS: settings, preview, test delivery, no bell requests, saved results link and explicit reconciliation. API fixtures only.');
+  console.log('PASS: daily email settings and no reconciliation controls or requests.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
